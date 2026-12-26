@@ -1,0 +1,44 @@
+[package]
+name = "hexaplay"
+version = "0.1.0"
+edition = "2024"
+description = "HexaPlay - games to play together"
+
+[dependencies]
+hexa-ui = { path = "vendor/hexa-ui" }
+eframe = "0.38.1"
+ewebsock = { version = "0.8.0", features = ["tls"] }
+qrcodegen = "1.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rfd = "0.18.0"
+tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["console", "Document", "Element", "HtmlCanvasElement", "Window", "Storage", "MediaQueryList"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+winit = { version = "0.30.13", default-features = false }
+
+[dev-dependencies]
+egui_kittest = { version = "0.38.1", features = ["wgpu", "eframe"] }
+
+[build-dependencies]
+winresource = "0.1.34"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+# Dependencies are compiled once, so light optimisation pays off in test runs.
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+[profile.dev]
+opt-level = 2
+debug = "line-tables-only"

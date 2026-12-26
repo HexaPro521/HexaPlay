@@ -1,0 +1,771 @@
+//! The window: finding a server, the room, and the frame around a game.
+
+use crate::art::Art;
+use crate::games::{self, Cx, Info, Table, bold};
+use crate::net::{Net, News};
+use crate::rng::Rng;
+use crate::theme;
+use eframe::egui::{self, Align2, Button, Color32, FontId, Frame, Id, Key, Margin, Modal, Modifiers, Panel, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, vec2};
+use hexa_ui::{PLAY, Palette};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Save {
+    pub name: String,
+    pub server: String,
+    pub light: bool,
+}
+/// What this device is.
+#[derive(Clone, Debug, Default)]
+pub struct Device {
+    pub tv: bool,
+    /// The page came from a relay: its address, and the room in the link.
+    pub server: Option<String>,
+    pub room: Option<String>,
+    /// Look for a server in the home network.
+    pub search: bool,
+    /// A page from a secure website may only talk to secure servers.
+    pub secure: bool,
+}
+
+/// How a game was started. The relay only passes it on.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Start {
+    game: String,
+    seats: Vec<u32>,
+    names: Vec<String>,
+    seed: u64,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Field {
+    Name,
+    Server,
+    Code,
+}
+
+pub struct App {
+    pub save: Save,
+    pub net: Net,
+    pub device: Device,
+    write: Option<Box<dyn Fn(&str)>>,
+    art: Art,
+    rng: Rng,
+    code: String,
+    game: Option<(Start, Box<dyn Table>)>,
+    over_at: Option<f64>,
+    menu: bool,
+    /// The field that the letters on the screen write into, for remote controls.
+    typing: Option<Field>,
+    search: Search,
+    qr: Option<(String, qrcodegen::QrCode)>,
+    can_back: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub relay: Option<crate::relay::Relay>,
+    problem: Option<String>,
+}
+
+#[derive(Default)]
+struct Search {
+    until: f64,
+    #[cfg(not(target_arch = "wasm32"))]
+    found: Option<std::sync::mpsc::Receiver<Option<String>>>,
+}
+
+impl App {
+    pub fn new(ctx: &egui::Context, saved: Option<&str>, write: Option<Box<dyn Fn(&str)>>, mut rng: Rng, device: Device) -> App {
+        ctx.set_fonts(hexa_ui::fonts());
+        hexa_ui::install(ctx, &PLAY);
+        let mut save: Save = saved.and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
+        if save.name.trim().is_empty() {
+            save.name = if device.tv { "TV".into() } else { format!("Player {}", 10 + rng.below(90)) };
+        }
+        let key = format!("{:x}{:x}", rng.next(), rng.next());
+        App {
+            save,
+            net: Net::new(key),
+            code: device.room.clone().unwrap_or_default(),
+            device,
+            write,
+            art: Art::new(ctx),
+            rng,
+            game: None,
+            over_at: None,
+            menu: false,
+            typing: None,
+            search: Search { until: -1.0, ..Default::default() },
+            qr: None,
+            can_back: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            relay: None,
+            problem: None,
+        }
+    }
+    fn store(&self) {
+        if let Some(w) = &self.write {
+            w(&serde_json::to_string(&self.save).unwrap_or_default());
+        }
+    }
+    pub fn connect(&mut self, ctx: &egui::Context, addr: &str) {
+        let (c, now) = (ctx.clone(), ctx.input(|i| i.time));
+        self.problem = None;
+        self.search.until = -1.0;
+        if self.device.secure && crate::net::address(addr).is_some_and(|a| a.starts_with("ws:")) {
+            let to = crate::net::address(addr).unwrap_or_default().replacen("ws", "http", 1);
+            self.problem = Some(format!("This website may not talk to a server at home. Open {to} in the browser instead."));
+            return;
+        }
+        self.net.connect(addr, now, move || c.request_repaint());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn serve(&mut self, ctx: &egui::Context, port: u16) {
+        match crate::relay::Relay::start(port) {
+            Ok(r) => {
+                let to = format!("127.0.0.1:{}", r.port);
+                self.relay = Some(r);
+                self.connect(ctx, &to);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => self.connect(ctx, &format!("127.0.0.1:{port}")),
+            Err(e) => self.problem = Some(format!("The server could not start: {e}")),
+        }
+    }
+
+    /// Looks for a server at home, and connects to the first that answers.
+    fn look(&mut self, ctx: &egui::Context, now: f64) {
+        if self.search.until < 0.0 || self.net.open || self.net.busy() {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let found = {
+            let s = &mut self.search;
+            let rx = s.found.get_or_insert_with(|| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || tx.send(crate::relay::find(crate::net::PORT)));
+                rx
+            });
+            match rx.try_recv() {
+                Ok(f) => {
+                    s.found = None;
+                    f
+                }
+                _ => None,
+            }
+        };
+        #[cfg(target_arch = "wasm32")]
+        let found = crate::web::find(crate::net::PORT);
+        if let Some(f) = found {
+            self.save.server = f.clone();
+            self.connect(ctx, &f);
+        } else if now > self.search.until {
+            self.search.until = -1.0;
+        } else {
+            ctx.request_repaint_after_secs(0.25);
+        }
+    }
+    fn news(&mut self, all: Vec<News>, now: f64) {
+        for n in all {
+            match n {
+                News::Start(v, log) => {
+                    (self.over_at, self.menu, self.game) = (None, false, None);
+                    let Ok(s) = serde_json::from_value::<Start>(v) else { continue };
+                    if s.names.len() != s.seats.len() {
+                        continue;
+                    }
+                    let Some(mut t) = games::make(&s.game, s.seats.len(), s.seed) else { continue };
+                    log.iter().for_each(|(who, v)| t.apply(s.seats.iter().position(|i| i == who), v, -9.0));
+                    self.game = Some((s, t));
+                }
+                News::Stop => (self.game, self.menu) = (None, false),
+                News::Do(who, v) => {
+                    if let Some((s, t)) = &mut self.game {
+                        t.apply(s.seats.iter().position(|i| *i == who), &v, now);
+                    }
+                }
+                News::Say(who, v) => {
+                    if let Some((s, t)) = &mut self.game
+                        && let Some(i) = s.seats.iter().position(|i| *i == who)
+                    {
+                        t.heard(i, &v);
+                    }
+                }
+            }
+        }
+    }
+    /// The points in the game on the screen, for tests.
+    pub fn playing_points(&self) -> Option<Vec<i32>> {
+        self.game.as_ref().and_then(|g| g.1.points())
+    }
+    /// Who would play. More people than places: those are drawn by lot.
+    fn begin(&mut self, g: &Info) {
+        let Some(r) = &self.net.room else { return };
+        let mut who: Vec<_> = r.members.iter().filter(|m| m.play && m.here).cloned().collect();
+        if g.most == 2 || who.len() > g.most {
+            self.rng.shuffle(&mut who);
+        }
+        who.truncate(g.most);
+        if who.len() >= g.least {
+            let s = Start { game: g.id.into(), seats: who.iter().map(|m| m.id).collect(), names: who.into_iter().map(|m| m.name).collect(), seed: self.rng.next() >> 12 };
+            self.net.start(json!(s));
+        }
+    }
+    /// With a remote control, or once an arrow key is used, something has to be chosen first.
+    fn first(&self, r: &Response) {
+        let arrow = r.ctx.input(|i| [Key::ArrowDown, Key::ArrowUp, Key::ArrowLeft, Key::ArrowRight].iter().any(|k| i.key_pressed(*k)));
+        if (self.device.tv || arrow) && r.ctx.memory(|m| m.focused().is_none()) {
+            r.request_focus();
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let now = ctx.input(|i| i.time);
+        if ctx.cumulative_pass_nr() < 2 && !self.net.open && !self.net.busy() && self.search.until < 0.0 {
+            if let Some(s) = self.device.server.clone() {
+                self.connect(&ctx, &s);
+            } else if self.device.search {
+                self.search.until = now + 4.0;
+            }
+        }
+        let moving = !crate::motion::reduced();
+        if (ctx.global_style().animation_time > 0.0) != moving {
+            hexa_ui::motion(&ctx, moving);
+        }
+        ctx.set_theme(if self.save.light { egui::ThemePreference::Light } else { egui::ThemePreference::Dark });
+        if self.device.tv || ctx.input(|i| i.any_touches()) || hexa_ui::narrow(&ctx) {
+            hexa_ui::touch(&ctx, true);
+        }
+        let c = ctx.clone();
+        let was = self.net.open;
+        let news = self.net.poll(now, move || c.request_repaint());
+        self.news(news, now);
+        if self.net.open && !was {
+            self.save.server = if self.net.addr.starts_with("127.") { String::new() } else { self.net.addr.clone() };
+            self.store();
+            // A link with a room in it leads straight there.
+            if self.net.room.is_none() && self.device.room.take().is_some() {
+                self.net.join(&self.code, &self.save.name, !self.device.tv);
+            }
+        }
+        if self.net.room.is_none() {
+            self.game = None;
+        }
+        self.look(&ctx, now);
+        if self.net.open || self.net.busy() || self.net.lost() {
+            ctx.request_repaint_after_secs(1.0);
+        }
+
+        let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        if !cfg!(target_arch = "wasm32") && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F11)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+        }
+        let modal = ctx.memory(|m| m.top_modal_layer().is_some());
+        if !modal && self.net.room.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.menu = true;
+        }
+        let back = self.net.room.is_some() || modal || self.typing.is_some();
+        if back != self.can_back {
+            self.can_back = back;
+            #[cfg(target_arch = "wasm32")]
+            crate::web::can_back(back);
+        }
+
+        let p = Palette::new(&PLAY, ctx.global_style().visuals.dark_mode);
+        if !full {
+            hexa_ui::strip(ui, &PLAY);
+        }
+        let more = if self.device.tv { 14 } else { 0 };
+        let frame = |x: i8, y: i8| Frame::new().inner_margin(Margin::symmetric(x + more, y + more)).fill(p.bg);
+        if self.net.room.is_none() {
+            egui::CentralPanel::default().frame(frame(16, 12)).show(ui, |ui| ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.home(ui, &p)));
+        } else if self.game.is_none() {
+            egui::CentralPanel::default().frame(frame(16, 12)).show(ui, |ui| ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.room(ui, &p)));
+        } else {
+            self.table(ui, &p, now, moving);
+        }
+        if self.menu {
+            self.menu(ui);
+        }
+        if self.typing.is_some() {
+            self.letters(ui, &p);
+        }
+        // Seen from a sofa, it has to be plain what is chosen.
+        if self.device.tv && let Some(f) = ctx.memory(|m| m.focused()) && let Some(r) = ctx.read_response(f) {
+            ctx.debug_painter().rect_stroke(r.rect.expand(3.0), 8.0, Stroke::new(3.0, p.accent), StrokeKind::Outside);
+        }
+    }
+
+    // Before a room ----------------------------------------------------------------------
+
+    fn input(&mut self, ui: &mut Ui, f: Field, hint: &str, width: f32) -> Response {
+        let tv = self.device.tv;
+        let raised = Palette::new(&PLAY, ui.visuals().dark_mode).raised;
+        let t = match f {
+            Field::Name => &mut self.save.name,
+            Field::Server => &mut self.save.server,
+            Field::Code => &mut self.code,
+        };
+        if tv {
+            let r = ui.add_sized([width, 40.0], if t.is_empty() { Button::new(RichText::new("Press to type").weak()) } else { Button::new(t.as_str()) });
+            if r.clicked() {
+                self.typing = Some(f);
+                ui.memory_mut(|m| m.surrender_focus(r.id));
+            }
+            return r;
+        }
+        let r = ui.add_sized([width, 32.0], TextEdit::singleline(t).hint_text(hint).char_limit(if f == Field::Server { 120 } else { 16 }).align(egui::Align2::LEFT_CENTER).background_color(raised));
+        r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, hint));
+        if f == Field::Code && r.changed() {
+            self.code = self.code.trim().to_uppercase();
+        }
+        if r.lost_focus() {
+            self.store();
+        }
+        r
+    }
+    fn home(&mut self, ui: &mut Ui, p: &Palette) {
+        let ctx = ui.ctx().clone();
+        let w = ui.available_width().min(460.0);
+        let left = (ui.available_width() - w) / 2.0;
+        ui.horizontal_top(|ui| {
+            ui.add_space(left);
+            ui.vertical(|ui| {
+                ui.set_width(w);
+                ui.add_space(if hexa_ui::narrow(&ctx) || self.device.tv { 6.0 } else { 40.0 });
+                ui.label(RichText::new("HexaPlay").font(bold(30.0)));
+                ui.label(RichText::new("Games together, each on their own screen").color(p.dim));
+                ui.add_space(16.0);
+                ui.label("Your name");
+                self.input(ui, Field::Name, "Your name", w);
+                ui.add_space(16.0);
+                if self.net.open { self.lobby(ui, w) } else { self.server(ui, p, w) }
+                if let Some(e) = self.problem.as_ref().or(self.net.error.as_ref()) {
+                    ui.add_space(12.0);
+                    ui.label(RichText::new(e).color(ui.visuals().warn_fg_color));
+                }
+                self.serving(ui, p);
+                ui.add_space(16.0);
+                if ui.checkbox(&mut self.save.light, "Light colours").changed() {
+                    self.store();
+                }
+            });
+        });
+    }
+    fn serving(&self, ui: &mut Ui, p: &Palette) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(r) = &self.relay {
+            ui.add_space(16.0);
+            let to = crate::relay::lan().map_or("this computer".into(), |ip| format!("http://{ip}:{}", r.port));
+            ui.label(RichText::new(format!("This computer is the server, for {} at the moment. Keep HexaPlay open.", match r.people() { 1 => "one device".into(), n => format!("{n} devices") })).color(p.dim));
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Others in your network open");
+                ui.label(RichText::new(to).font(bold(15.0)).color(p.accent));
+                ui.label("in a browser, or start HexaPlay.");
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = (ui, p);
+    }
+    fn lobby(&mut self, ui: &mut Ui, w: f32) {
+        let make = ui.vertical_centered(|ui| hexa_ui::primary_sized(ui, &PLAY, "New room", vec2(w, 46.0))).inner;
+        self.first(&make);
+        if make.clicked() {
+            self.net.make(&self.save.name, !self.device.tv);
+        }
+        ui.add_space(12.0);
+        ui.label("Or join one with its four letters");
+        ui.horizontal(|ui| {
+            let r = self.input(ui, Field::Code, "Room", w - 108.0);
+            let go = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if (ui.add_sized([100.0, if self.device.tv { 40.0 } else { 32.0 }], Button::new("Join")).clicked() || go) && !self.code.is_empty() {
+                self.net.join(&self.code, &self.save.name, !self.device.tv);
+            }
+        });
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.weak(format!("Connected to {}", self.net.addr));
+            if ui.button("Disconnect").clicked() {
+                self.net.close();
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.relay = None;
+                }
+            }
+        });
+    }
+    fn server(&mut self, ui: &mut Ui, p: &Palette, w: f32) {
+        let ctx = ui.ctx().clone();
+        if self.net.busy() || self.search.until > 0.0 {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(if self.net.busy() { "Connecting…" } else { "Looking for a server in your network…" });
+            });
+            ui.add_space(8.0);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let r = ui.vertical_centered(|ui| hexa_ui::primary_sized(ui, &PLAY, "Be the server", vec2(w, 46.0))).inner;
+            self.first(&r);
+            if r.clicked() {
+                self.serve(&ctx, crate::net::PORT);
+            }
+            ui.label(RichText::new("One computer is the server, the others connect to it. Windows may ask whether to allow this: choose private networks.").small().color(p.dim));
+            ui.add_space(16.0);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            ui.label(RichText::new("One computer runs HexaPlay and chooses \"Be the server\". Its address is shown there.").color(p.dim));
+            ui.add_space(8.0);
+        }
+        ui.label("Address of the server");
+        ui.horizontal(|ui| {
+            let r = self.input(ui, Field::Server, "192.168.1.20", w - 108.0);
+            let go = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            let b = ui.add_sized([100.0, if self.device.tv { 40.0 } else { 32.0 }], Button::new("Connect"));
+            self.first(&b);
+            if (b.clicked() || go) && !self.save.server.trim().is_empty() {
+                let to = self.save.server.clone();
+                self.connect(&ctx, &to);
+            }
+        });
+        if self.device.search && self.search.until < 0.0 && !self.net.busy() && ui.button("Search the network again").clicked() {
+            self.search.until = ctx.input(|i| i.time) + 4.0;
+        }
+    }
+    /// Letters to choose with the arrows of a remote control.
+    fn letters(&mut self, ui: &mut Ui, p: &Palette) {
+        let Some(f) = self.typing else { return };
+        let keys = if f == Field::Server { "1234567890.:-/abcdefghijklmnopqrstuvwxyz" } else if f == Field::Code { "ABCDEFGHIJKLMNOPQRSTUVWXYZ" } else { "ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789" };
+        let mut done = false;
+        let m = Modal::new(Id::unique("letters")).show(ui.ctx(), |ui| {
+            let t = match f {
+                Field::Name => &mut self.save.name,
+                Field::Server => &mut self.save.server,
+                Field::Code => &mut self.code,
+            };
+            ui.label(RichText::new(if t.is_empty() { " " } else { t.as_str() }).font(bold(22.0)).color(p.accent));
+            for (r, row) in keys.chars().collect::<Vec<_>>().chunks(10).enumerate() {
+                ui.horizontal(|ui| {
+                    for (i, c) in row.iter().enumerate() {
+                        let b = ui.add_sized([38.0, 38.0], Button::new(if *c == ' ' { "_".into() } else { c.to_string() }));
+                        if r + i == 0 && ui.memory(|m| m.focused().is_none()) {
+                            b.request_focus();
+                        }
+                        if b.clicked() && t.chars().count() < if f == Field::Server { 120 } else { 16 } {
+                            t.push(*c);
+                        }
+                    }
+                });
+            }
+            ui.horizontal(|ui| {
+                if ui.add_sized([120.0, 38.0], Button::new("Delete")).clicked() {
+                    t.pop();
+                }
+                done = ui.add_sized([120.0, 38.0], Button::new("Done")).clicked();
+            });
+        });
+        if done || m.should_close() {
+            self.typing = None;
+            ui.memory_mut(|m| m.focused().into_iter().for_each(|f| m.surrender_focus(f)));
+            self.store();
+        }
+    }
+
+    // The room ---------------------------------------------------------------------------
+
+    fn room(&mut self, ui: &mut Ui, p: &Palette) {
+        let Some(room) = self.net.room.clone() else { return };
+        let all = ui.available_width();
+        let wide = all > 720.0;
+        let share = self.net.share();
+        let link = share.as_ref().map(|s| format!("{s}/?{}", room.code));
+        let side = |app: &mut App, ui: &mut Ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Room").color(p.dim));
+                    ui.label(RichText::new(&room.code).font(bold(44.0)).color(p.accent));
+                });
+                if !wide {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                        if ui.button("Leave").clicked() {
+                            app.net.leave();
+                        }
+                    });
+                }
+            });
+            if let Some(s) = &share {
+                ui.label(RichText::new(format!("Join with HexaPlay, or open {s} in a browser")).color(p.dim));
+            }
+            if wide && let Some(l) = &link {
+                app.code_picture(ui, l);
+            }
+            ui.add_space(10.0);
+            for m in &room.members {
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(12.0, 20.0), Sense::hover());
+                    ui.painter().circle_filled(r.center(), 5.0, if m.here { p.accent } else { p.dim.gamma_multiply(0.4) });
+                    ui.label(RichText::new(&m.name).font(if m.id == room.you { bold(15.0) } else { FontId::proportional(15.0) }));
+                    let what = match (m.here, m.play, m.id == room.leader) { (false, ..) => "away", (_, false, true) => "watches, chooses the game", (_, false, _) => "watches", (.., true) => "chooses the game", _ => "" };
+                    ui.weak(what);
+                });
+            }
+            let mut plays = room.me().is_none_or(|m| m.play);
+            let check = ui.checkbox(&mut plays, "I play").on_hover_text("Without this, this screen only shows the game");
+            if !room.members.iter().any(|m| m.play && m.here) {
+                app.first(&check);
+            }
+            if check.changed() {
+                app.net.play(plays);
+            }
+            if wide && ui.button("Leave the room").clicked() {
+                app.net.leave();
+            }
+        };
+        let tiles = |app: &mut App, ui: &mut Ui| {
+            let ready = room.members.iter().filter(|m| m.play && m.here).count();
+            let lead = room.members.iter().find(|m| m.id == room.leader).map_or("", |m| &m.name);
+            ui.label(RichText::new(if room.leads() { "Choose a game".into() } else { format!("{lead} chooses a game") }).font(bold(20.0)));
+            ui.label(RichText::new(match ready { 0 => "Nobody plays yet".into(), 1 => "One player so far. Most games need two.".into(), n => format!("{n} players") }).color(p.dim));
+            ui.add_space(8.0);
+            let cols = if ui.available_width() > 640.0 { 3 } else { 2 };
+            let w = (ui.available_width() - 10.0 * (cols - 1) as f32) / cols as f32;
+            let mut chosen = false;
+            egui::Grid::new("games").spacing(vec2(10.0, 10.0)).show(ui, |ui| {
+                for (i, g) in games::ALL.iter().enumerate() {
+                    let on = room.leads() && ready >= g.least;
+                    let r = tile(ui, p, &app.art, g, vec2(w, 168.0), on);
+                    if on && !std::mem::replace(&mut chosen, true) {
+                        app.first(&r);
+                    }
+                    if r.gained_focus() {
+                        r.scroll_to_me(None);
+                    }
+                    if on && r.clicked() {
+                        ui.memory_mut(|m| m.surrender_focus(r.id));
+                        app.begin(g);
+                    }
+                    if i % cols == cols - 1 {
+                        ui.end_row();
+                    }
+                }
+            });
+        };
+        if wide {
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(270.0);
+                    side(self, ui);
+                });
+                ui.add_space(20.0);
+                ui.vertical(|ui| tiles(self, ui));
+            });
+        } else {
+            side(self, ui);
+            ui.add_space(14.0);
+            tiles(self, ui);
+        }
+    }
+    /// The link as a picture for the camera of a phone.
+    fn code_picture(&mut self, ui: &mut Ui, link: &str) {
+        if self.qr.as_ref().is_none_or(|q| q.0 != link) {
+            self.qr = qrcodegen::QrCode::encode_text(link, qrcodegen::QrCodeEcc::Medium).ok().map(|q| (link.into(), q));
+        }
+        let Some((_, q)) = &self.qr else { return };
+        let n = q.size() + 6;
+        let c = (170.0 / n as f32 * ui.pixels_per_point()).floor().max(1.0) / ui.pixels_per_point();
+        let (r, resp) = ui.allocate_exact_size(vec2(c, c) * n as f32, Sense::hover());
+        resp.widget_info(|| WidgetInfo::labeled(Role::Image, true, format!("Code for the camera: {link}")));
+        ui.painter().rect_filled(r, 6.0, Color32::WHITE);
+        for y in 0..q.size() {
+            for x in 0..q.size() {
+                if q.get_module(x, y) {
+                    ui.painter().rect_filled(Rect::from_min_size(r.min + vec2(x as f32 + 3.0, y as f32 + 3.0) * c, vec2(c, c)), 0.0, Color32::BLACK);
+                }
+            }
+        }
+        ui.label(RichText::new("Point the camera of a phone here").small());
+    }
+
+    // The game ---------------------------------------------------------------------------
+
+    fn table(&mut self, ui: &mut Ui, p: &Palette, now: f64, moving: bool) {
+        let (Some(room), Some((start, mut table))) = (self.net.room.clone(), self.game.take()) else { return };
+        let info = games::info(&start.game);
+        let seat = start.seats.iter().position(|s| *s == room.you);
+        let here: Vec<bool> = start.seats.iter().map(|s| room.members.iter().any(|m| m.id == *s && m.here)).collect();
+        let over = table.over();
+        if over {
+            self.over_at.get_or_insert(now);
+        }
+        let small = hexa_ui::narrow(ui.ctx());
+        let mut again = false;
+        let mut other = false;
+        Panel::top("top").frame(Frame::new().inner_margin(Margin::symmetric(12, 8)).fill(p.panel)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if !self.device.tv && ui.button("Menu").on_hover_text("Esc").clicked() {
+                    self.menu = true;
+                }
+                if !small {
+                    ui.heading(info.map_or("", |i| i.name));
+                    ui.add_space(8.0);
+                }
+                hexa_ui::swipe(ui, "seats", |ui| {
+                    let points = table.points();
+                    for (i, n) in start.names.iter().enumerate() {
+                        let t = match &points { Some(v) => format!("{n}  {}", v[i]), None => n.clone() };
+                        let font = if Some(i) == seat { bold(14.0) } else { FontId::proportional(14.0) };
+                        let g = ui.painter().layout_no_wrap(t, font, if here[i] { p.text } else { p.dim.gamma_multiply(0.6) });
+                        let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 34.0, 28.0), Sense::hover());
+                        ui.painter().rect_filled(r, 14.0, p.raised);
+                        if table.turn() == Some(i) {
+                            ui.painter().rect_stroke(r, 14.0, Stroke::new(2.0, theme::SEATS[i]), StrokeKind::Inside);
+                        }
+                        let chess = start.game == "chess";
+                        let dot = if chess { [theme::PIECE_LIGHT, theme::PIECE_DARK][i] } else { theme::SEATS[i] };
+                        ui.painter().circle(r.left_center() + vec2(15.0, 0.0), 6.0, dot, Stroke::new(if chess { 1.0 } else { 0.0 }, p.dim));
+                        ui.painter().galley(Pos2::new(r.left() + 26.0, r.center().y - g.size().y / 2.0), g, p.text);
+                    }
+                });
+            });
+        });
+        let (act, say) = egui::CentralPanel::default()
+            .frame(Frame::new().inner_margin(Margin::symmetric(12, 6)).fill(p.bg))
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    let line = if self.net.lost() { "The connection is gone. Trying again…".into() } else { table.line(&start.names, seat) };
+                    ui.label(RichText::new(line).font(if over { bold(20.0) } else { FontId::proportional(15.0) }));
+                });
+                if over {
+                    let w = if room.leads() { 268.0 } else { 0.0 };
+                    ui.horizontal(|ui| {
+                        ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
+                        if room.leads() {
+                            let a = hexa_ui::primary_sized(ui, &PLAY, "Play again", vec2(130.0, 36.0));
+                            // Not at once: somebody may still be pressing keys of the game.
+                            if self.over_at.is_some_and(|t| now - t > 1.2) {
+                                self.first(&a);
+                                again = a.clicked();
+                            } else {
+                                ui.ctx().request_repaint_after_secs(0.2);
+                            }
+                            other = ui.add_sized([130.0, 36.0], Button::new("Other game")).clicked();
+                        }
+                    });
+                    if !room.leads() {
+                        let lead = room.members.iter().find(|m| m.id == room.leader).map_or("", |m| &m.name);
+                        ui.vertical_centered(|ui| ui.weak(format!("{lead} chooses what comes next")));
+                    }
+                } else if !small && let Some(i) = info {
+                    ui.vertical_centered(|ui| ui.label(RichText::new(if seat.is_some() { i.how } else { "You are watching" }).small().color(p.dim)));
+                }
+                ui.add_space(4.0);
+                let can = !self.menu && !self.net.lost();
+                let mut cx = Cx { p: *p, art: &self.art, now, moving, tv: self.device.tv, seat: seat.filter(|_| can), names: &start.names, here: &here, leads: room.leads() && self.net.open, act: vec![], say: vec![] };
+                table.show(ui, &mut cx);
+                (cx.act, cx.say)
+            })
+            .inner;
+        act.into_iter().for_each(|v: Value| self.net.act(v));
+        say.into_iter().for_each(|v| self.net.say(v));
+        self.game = Some((start, table));
+        if other {
+            self.net.stop();
+        }
+        if again && let Some(i) = info {
+            ui.memory_mut(|m| m.focused().into_iter().for_each(|f| m.surrender_focus(f)));
+            self.begin(i);
+        }
+    }
+    fn menu(&mut self, ui: &mut Ui) {
+        let leads = self.net.room.as_ref().is_some_and(|r| r.leads());
+        let game = self.game.is_some();
+        let m = Modal::new(Id::unique("menu")).show(ui.ctx(), |ui| {
+            ui.set_width(220.0);
+            let size = [220.0, 42.0];
+            let on = ui.add_sized(size, Button::new(if game { "Go on" } else { "Stay" }));
+            self.first(&on);
+            let mut close = on.clicked();
+            if game && leads && ui.add_sized(size, Button::new("Other game")).clicked() {
+                self.net.stop();
+                close = true;
+            }
+            if ui.add_sized(size, Button::new("Leave the room")).clicked() {
+                self.net.leave();
+                close = true;
+            }
+            close
+        });
+        if m.inner || m.should_close() {
+            self.menu = false;
+            ui.memory_mut(|m| m.focused().into_iter().for_each(|f| m.surrender_focus(f)));
+        }
+    }
+}
+
+/// A game in the list, with a small picture.
+fn tile(ui: &mut Ui, p: &Palette, art: &Art, g: &Info, size: egui::Vec2, on: bool) -> Response {
+    let (r, resp) = ui.allocate_exact_size(size, if on { Sense::click() } else { Sense::hover() });
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, on, g.name));
+    let paint = ui.painter();
+    let lit = on && (resp.hovered() || resp.has_focus());
+    paint.rect_filled(r, 10.0, if lit { p.hover } else { p.raised });
+    if resp.has_focus() {
+        paint.rect_stroke(r, 10.0, Stroke::new(3.0, p.accent), StrokeKind::Inside);
+    }
+    let fade = if on { 1.0 } else { 0.4 };
+    let q = Rect::from_center_size(Pos2::new(r.center().x, r.top() + 46.0), vec2(64.0, 64.0));
+    let seat = |i: usize| theme::SEATS[i].gamma_multiply(fade);
+    let cell = |x: f32, y: f32, n: f32| Rect::from_min_size(q.min + vec2(x, y) * (64.0 / n), vec2(64.0, 64.0) / n).shrink(1.5);
+    match g.id {
+        "snakes" => {
+            for (i, y) in [(0, 0.3), (1, 0.7)] {
+                let at = |x: f32, y2: f32| q.min + vec2(x, y2) * 64.0;
+                let s = Stroke::new(9.0, seat(i));
+                let far = if i == 0 { 0.85 } else { 0.15 };
+                paint.line_segment([at(1.0 - far, y), at(far, y)], s);
+                paint.circle_filled(at(far, y), 8.0, seat(i));
+                paint.circle_filled(at(1.0 - far, y), 4.5, seat(i));
+            }
+        }
+        "blocks" => [(0, 3, 0), (1, 3, 0), (1, 2, 0), (2, 3, 1), (3, 3, 1), (3, 2, 1), (3, 1, 1), (0, 1, 2), (0, 2, 3)].iter().for_each(|(x, y, c)| {
+            paint.rect_filled(cell(*x as f32, *y as f32, 4.0), 3.0, seat(*c));
+        }),
+        "mines" => art.sign(paint, crate::art::MINE, q, p.text.gamma_multiply(fade)),
+        "sudoku" => {
+            for i in 0..9 {
+                let c = cell((i % 3) as f32, (i / 3) as f32, 3.0);
+                paint.rect_filled(c, 3.0, p.panel);
+                if i % 2 == 0 {
+                    paint.text(c.center(), Align2::CENTER_CENTER, [5, 0, 8, 0, 1, 0, 9, 0, 3][i], bold(15.0), seat(i / 2 % 4));
+                }
+            }
+        }
+        "chess" => {
+            art.plain(paint, 4, q.translate(vec2(-15.0, 0.0)), seat(4));
+            art.plain(paint, 1, q.translate(vec2(17.0, 4.0)), seat(5));
+        }
+        _ => (0..9).for_each(|i| {
+            paint.circle_filled(cell((i % 3) as f32, (i / 3) as f32, 3.0).center(), 9.0, if i % 4 == 0 { seat(0) } else if i % 2 == 0 || i == 7 { seat(1) } else { p.panel });
+        }),
+    }
+    let text = |y: f32, t: String, f: FontId, c: Color32| {
+        let g = ui.painter().layout(t, f, c, r.width() - 14.0);
+        ui.painter().galley(Pos2::new(r.center().x - g.size().x / 2.0, r.top() + y), g, c);
+    };
+    text(86.0, g.name.into(), bold(15.0), p.text.gamma_multiply(fade));
+    text(108.0, g.about.into(), FontId::proportional(12.5), p.dim.gamma_multiply(fade));
+    text(146.0, if g.most == 2 { "2 players".into() } else { format!("{} to {} players", g.least, g.most) }, FontId::proportional(11.5), p.dim.gamma_multiply(fade));
+    resp
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.show(ui);
+    }
+}
+impl Drop for App {
+    fn drop(&mut self) {
+        self.store();
+    }
+}
