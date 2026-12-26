@@ -83,7 +83,7 @@ fn four_in_a_row_to_the_end_and_again() {
         let a_moves = (n % 2 == 0) == a_first;
         let col = if n % 2 == 0 { "Column 2" } else { "Column 5" };
         click(if a_moves { &mut a } else { &mut b }, col);
-        until(&mut [&mut a, &mut b], "the disc", |x| sees(x[0], "Four in a row. ") || sees(x[if a_moves { 1 } else { 0 }], "Your turn"));
+        until(&mut [&mut a, &mut b], "the disc", |x| x.iter().all(|h| sees(h, "Four in a row. ")) || sees(x[if a_moves { 1 } else { 0 }], "Your turn"));
     }
     assert!(sees(if a_first { &a } else { &b }, "You win!"));
     assert!(sees(if a_first { &b } else { &a }, " wins!"));
@@ -150,7 +150,7 @@ fn snakes_and_a_television_that_watches() {
     shot(&mut b, "snakes_phone");
     shot(&mut tv, "tv_snakes");
     until(&mut [&mut a, &mut b, &mut tv], "the wall", |x| sees(x[2], "wins!") || sees(x[2], "draw"));
-    assert_eq!(sees(&a, "You win!"), sees(&tv, "Ann wins!"));
+    until(&mut [&mut a, &mut b, &mut tv], "the same end", |x| sees(x[0], "You win!") == sees(x[2], "Ann wins!") && sees(x[1], "You win!") == sees(x[2], "Bob wins!"));
 }
 
 #[test]
@@ -225,10 +225,10 @@ fn everything_with_a_remote_control() {
     t.run_steps(4);
     shot(&mut t, "tv_ask");
     press(&mut t, Key::Enter);
-    until(&mut [&mut t], "an open field", |x| !sees(x[0], "Open it"));
+    until(&mut [&mut t], "an open field", |x| x[0].state().playing_points() == Some(vec![1]));
     t.run_steps(6);
     shot(&mut t, "tv_mines");
-    assert!(t.state().playing_points() == Some(vec![1]));
+
     press(&mut t, Key::Escape);
     t.run_steps(4);
     assert!(sees(&t, "Leave the room"));
