@@ -630,7 +630,7 @@ impl Table for Arena {
         }
         match w.end {
             Some(_) => win((0..w.n()).filter(|i| w.place(*i) == 1).collect()),
-            None => w.mini.how.into(),
+            None => match w.mini.goal { Goal::Last => "The last one wins", Goal::Most => "The most points win", Goal::First => "The first one wins" }.into(),
         }
     }
     fn over(&self) -> bool {
