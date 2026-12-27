@@ -12,6 +12,8 @@ It is one of the Hexa apps, which look and work alike. `README.md` says what it 
   `skill.rs`: the games, each a `Mini` in `ALL` with `start`, `tick` and `bot`; `render.rs`: the 3D drawing with wgpu (must also
   run on WebGL2); `mod.rs`: what everything looks like, stick and button, the party. The leader sends `{"t":n}` steps, everybody
   sends the stick and button. A new game shows up in the list by itself; change the counts in its tests and here.
+- `arena/feel.rs`: sparks, shaking, squashing, large words, and when which sound is played. It compares the world before and after
+  a step and must never change it. `sound.rs` computes all sounds and tunes and plays them (cpal, or `web/bridge.js`); tests are silent.
 - `party.rs`: the board that the other games share, and their looks. A new game of turns needs `Play` (rules), `Look` (size, cells,
   drawing), a line in `make`, `sign` and `games::ALL`, and its name in the `party_` tests. Keys, touch and TV then work by themselves.
 - `ui.rs`: finding a server, the room, the frame around a game. `web.rs` with `web/bridge.js`: the browser and Android.
@@ -22,6 +24,7 @@ It is one of the Hexa apps, which look and work alike. `README.md` says what it 
 - In `arena/` the rules may use only `+ - * /` and `sqrt` on numbers, and `sin`, `cos`, `dir` from its `math.rs`: those of the
   system differ between devices. Drawing may use anything.
 - The robots must be able to finish each game, but not always the same one first: `every_game_can_be_won` prints what they do.
+- The games that need no button have the punch: `FISTS` in `world.rs`.
 - Up to 32 (`theme::MOST`) play in every 3D game, so nothing may count on six: place heroes with `ring`, `crowd` or `squeeze`,
   let more things come with `often` and `more`, and use `wide` if everybody has a lane. The tests play all games with 4, 12 and 32.
 - Raise `VERSION` in `net.rs` when messages or rules change; relay and players of different versions refuse each other.

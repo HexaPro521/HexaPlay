@@ -80,6 +80,8 @@ pub struct Cx<'a> {
     /// Steps for everybody, in order, and pictures that nobody needs to keep.
     pub act: Vec<Value>,
     pub say: Vec<Value>,
+    /// What is to be heard.
+    pub ear: crate::sound::Ear,
 }
 
 pub trait Table {

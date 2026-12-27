@@ -1,6 +1,7 @@
 //! 78 small games in 3D for up to 32, alone or in a row as a party. Robots take the free places.
 //! The device that leads gives the beat; everybody computes the same world from the same steps.
 
+pub mod feel;
 pub mod last;
 pub mod math;
 pub mod most;
@@ -200,7 +201,10 @@ fn hero(w: &W, s: &mut Scene, i: usize) {
     for (k, x) in [-1.0f32, 1.0].into_iter().enumerate() {
         let k = k as u32;
         s.put(key(1 + k), Shape::Ball, b(x * 0.2, 0.09, step * x), v(0.3, 0.2, 0.4), q, dark);
-        s.put(key(3 + k), Shape::Ball, b(x * 0.52, hands, -step * x + 0.06), v(0.22, 0.22, 0.22), q, dark);
+        // A blow: the right hand shoots forward and is large for a moment.
+        let blow = if k == 1 && w.t > 0 { ((h.fist - 12) as f32 / 8.0).clamp(0.0, 1.0) } else { 0.0 };
+        let size = 0.22 + 0.24 * blow;
+        s.put(key(3 + k), Shape::Ball, b(x * (0.52 - 0.3 * blow), hands + 0.1 * blow, -step * x + 0.06 + 0.95 * blow), v(size, size, size), q, dark);
         s.put(key(5 + k), Shape::Ball, b(x * 0.16, 0.7, 0.35), v(0.2, 0.26, 0.12), q, WHITE);
         s.put(key(7 + k), Shape::Ball, b(x * 0.16, 0.7, 0.405), v(0.1, 0.14, 0.06), q, COAL);
     }
@@ -369,6 +373,7 @@ pub struct Arena {
     at: f64,
     beat: Option<f64>,
     hands: Hands,
+    feel: feel::Feel,
 }
 
 /// With so many robots, or as many as it takes for a good game.
@@ -383,7 +388,7 @@ pub fn make(id: &str, people: usize, robots: Option<usize>, seed: u64) -> Option
     let robots = robots.unwrap_or(W::robots(people));
     let w = W::new(mini, people, robots, seed);
     let now = draw(&w);
-    let mut a = Arena { cup, seed, people, robots, was: Scene::default(), was_p: w.h.iter().map(|h| h.p).collect(), now, w, at: -9.0, beat: None, hands: Hands::default() };
+    let mut a = Arena { cup, seed, people, robots, was: Scene::default(), was_p: w.h.iter().map(|h| h.p).collect(), now, w, at: -9.0, beat: None, hands: Hands::default(), feel: Default::default() };
     if let Some(c) = &mut a.cup {
         c.total = vec![0; a.w.n()];
     }
@@ -465,9 +470,9 @@ impl Arena {
         let k = if d == Vec2::ZERO { 0 } else { 1 + (d.y.atan2(d.x) / std::f32::consts::TAU * 16.0).round().rem_euclid(16.0) as i64 };
         k + 17 * a as i64
     }
-    fn hint(m: &Mini, touch: bool, tv: bool) -> &'static str {
+    fn hint(w: &W, touch: bool, tv: bool) -> &'static str {
         // The rules say what to do; this says with what.
-        let button = m.how.to_lowercase().contains("button");
+        let button = w.fists() || w.mini.how.to_lowercase().contains("button");
         match (touch, tv, button) {
             (true, _, true) => "Left thumb: stick.  Right thumb: button.",
             (true, _, false) => "Slide your left thumb to steer.",
@@ -492,7 +497,13 @@ impl Table for Arena {
         if let Some(n) = v["t"].as_u64() {
             for _ in 0..n.min(8) {
                 self.was_p = self.w.h.iter().map(|h| h.p).collect();
+                let id = self.w.mini.id;
                 self.step();
+                if self.w.mini.id != id || now < 0.0 {
+                    self.feel.reset();
+                } else if self.cup.as_ref().is_none_or(|c| c.board == 0 && !c.done) {
+                    self.feel.after(&self.w);
+                }
             }
             self.was = std::mem::replace(&mut self.now, draw(&self.w));
             self.at = now;
@@ -549,6 +560,11 @@ impl Table for Arena {
         }
 
         // The picture.
+        self.feel.me = cx.seat;
+        cx.ear = self.feel.tick(cx.now);
+        if over || self.w.end.is_some() {
+            cx.ear.music = None;
+        }
         let w = &self.w;
         let k = if cx.moving { ((cx.now - self.at) / DT as f64).clamp(0.0, 1.0) as f32 } else { 1.0 };
         let mut cam = cam(w, cx.seat, &self.was_p, k);
@@ -556,11 +572,17 @@ impl Table for Arena {
         if area.aspect_ratio() < 0.9 && w.follow == O && cam.pitch > 0.7 {
             cam.pitch = cam.pitch.max(1.25);
         }
+        if cx.moving {
+            self.feel.camera(w, &mut cam, cx.now);
+        }
         if let Some(r) = cx.view.as_deref_mut() {
             if !over {
                 r.watch(cx.now);
             }
-            let all = Scene::between(&self.was, &self.now, k);
+            let mut all = Scene::between(&self.was, &self.now, k);
+            if cx.moving {
+                self.feel.paint(w, &mut all, |i| self.was_p.get(i).map_or(w.h[i].p, |p| p.mix(w.h[i].p, k)), cx.now);
+            }
             // Not more points than a phone or a TV can draw smoothly.
             let scale = ui.pixels_per_point().min((if cx.tv { 1.0e6 } else { 2.4e6 } / (area.width() * area.height()).max(1.0)).sqrt()) * r.fine;
             let px = [(area.width() * scale) as u32, (area.height() * scale) as u32];
@@ -588,7 +610,7 @@ impl Table for Arena {
         for (p, c, t0, kind) in &w.fx {
             if let (Fx::Text(n), Some(q)) = (kind, cam.project(*p, area)) {
                 let a = (w.t - t0) as f32 * DT;
-                put(ui, q - vec2(0.0, 40.0 * a + 14.0), Align2::CENTER_BOTTOM, &format!("{n:+}"), size + 6.0, if *n < 0 { RED } else { *c });
+                put(ui, q - vec2(0.0, 40.0 * a + 14.0), Align2::CENTER_BOTTOM, &format!("{n:+}"), (size + 8.0) * (1.0 + (0.6 - a * 4.0).max(0.0)), if *n < 0 { RED } else { *c });
             }
         }
         let big = (area.height() * 0.085).clamp(22.0, 64.0);
@@ -607,6 +629,14 @@ impl Table for Arena {
                 put(ui, area.center_bottom() - vec2(0.0, 12.0), Align2::CENTER_BOTTOM, "You are out", big * 0.5, WHITE);
             }
         }
+        if let Some((t, c, age)) = &self.feel.word && w.end.is_none() {
+            // Jumps at the player, stays, and fades.
+            let k = 1.0 + 1.2 * (1.0 - age * 6.0).max(0.0).powi(2);
+            put(ui, area.center_top() + vec2(0.0, area.height() * 0.24), Align2::CENTER_CENTER, t, big * 1.1 * k, c.gamma_multiply(((1.3 - age) * 4.0).clamp(0.0, 1.0)));
+        }
+        if let Some((c, age)) = self.feel.flash && cx.moving {
+            ui.painter().rect_filled(area, 10.0, c.gamma_multiply(0.3 * (1.0 - age / 0.35)));
+        }
         if self.hands.touch && w.end.is_none() && cx.seat.is_some() {
             let c = |a: u8| Color32::from_white_alpha(a);
             let r = area.right_bottom() - vec2(62.0, 62.0);
@@ -623,7 +653,19 @@ impl Table for Arena {
             self.intro(ui, area, cx);
         } else if board {
             self.ranking(ui, area, cx);
-        } else if w.end.is_some_and(|e| w.t > e + 12) {
+        } else if let Some(e) = w.end.filter(|e| w.t <= e + 62) {
+            // First the winner, then the list.
+            let a = (w.t - e) as f32 * DT;
+            let first: Vec<usize> = (0..w.n()).filter(|i| w.place(*i) == 1).collect();
+            let t = match first[..] {
+                [i] if Some(i) == cx.seat => "YOU WIN!".into(),
+                [i] => format!("{} wins!", name(cx.names, i)),
+                _ if cx.seat.is_some_and(|i| first.contains(&i)) => "YOU WIN, together!".into(),
+                _ => "A draw!".to_string(),
+            };
+            let k = 1.0 + 1.5 * (1.0 - a * 4.0).max(0.0).powi(2);
+            put(ui, area.center_top() + vec2(0.0, area.height() * 0.17), Align2::CENTER_CENTER, &t, big * k * if t.len() > 14 { 1.0 } else { 1.4 }, GOLD);
+        } else if w.end.is_some() {
             let mut order: Vec<usize> = (0..w.n()).collect();
             order.sort_by_key(|i| w.place(*i));
             let lines = order.iter().map(|i| {
@@ -677,8 +719,9 @@ impl Arena {
         let big = if cx.tv { 40.0 } else if wide < 400.0 { 26.0 } else { 34.0 };
         let text = |t: &str, f: FontId, c: Color32| p.layout(t.into(), f, c, wide - 32.0);
         let a = text(w.mini.name, bold(big), cx.p.text);
-        let b = text(w.mini.how, FontId::proportional(big * 0.5), cx.p.text);
-        let c = text(Self::hint(w.mini, self.hands.touch || (!cx.tv && hexa_ui::narrow(ui.ctx())), cx.tv), FontId::proportional(big * 0.42), cx.p.dim);
+        let how = if w.fists() { format!("{} Button: punch!", w.mini.how) } else { w.mini.how.into() };
+        let b = text(&how, FontId::proportional(big * 0.5), cx.p.text);
+        let c = text(Self::hint(w, self.hands.touch || (!cx.tv && hexa_ui::narrow(ui.ctx())), cx.tv), FontId::proportional(big * 0.42), cx.p.dim);
         let high = a.size().y + b.size().y + c.size().y + 52.0;
         let r = Rect::from_center_size(pos2(area.center().x, area.top() + area.height() * 0.3), vec2(wide, high));
         p.rect_filled(r, 14.0, cx.p.panel.gamma_multiply(0.94));

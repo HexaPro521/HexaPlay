@@ -53,7 +53,7 @@ pub fn main() -> eframe::Result {
                 let file = data_dir().map(|d| d.join("settings.json"));
                 let saved = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
                 let write = file.map(|f| Box::new(move |t: &str| write(&f, t)) as Box<dyn Fn(&str)>);
-                Ok(Box::new(App::new(&cc.egui_ctx, saved.as_deref(), write, Rng::from_time(), Device { search: true, ..Default::default() }).on(cc)))
+                Ok(Box::new(App::new(&cc.egui_ctx, saved.as_deref(), write, Rng::from_time(), Device { search: true, sound: true, ..Default::default() }).on(cc)))
             }),
         );
         if result.is_ok() || started.get() {

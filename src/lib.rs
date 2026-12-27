@@ -9,6 +9,7 @@ pub mod relay;
 pub mod party;
 pub mod rng;
 pub mod rules;
+pub mod sound;
 pub mod theme;
 pub mod ui;
 #[cfg(target_arch = "wasm32")]

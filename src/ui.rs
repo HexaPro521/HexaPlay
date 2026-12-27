@@ -5,6 +5,7 @@ use crate::games::{self, Cx, Info, Table, bold};
 use crate::net::{Net, News};
 use crate::rng::Rng;
 use crate::rules::small::Dir;
+use crate::sound::{Ear, Sfx, Sound};
 use crate::theme;
 use eframe::egui::{self, Align2, Button, Color32, Event, FontId, Frame, Id, Key, Margin, Modal, Modifiers, Order, Panel, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, vec2};
 use hexa_ui::{PLAY, Palette};
@@ -17,6 +18,8 @@ pub struct Save {
     pub name: String,
     pub server: String,
     pub light: bool,
+    pub quiet: bool,
+    pub no_music: bool,
     /// Most players in a game, and robots in the 3D games: without a number, as many as a game needs.
     pub most: Option<usize>,
     pub robots: Option<usize>,
@@ -32,6 +35,8 @@ pub struct Device {
     pub search: bool,
     /// A page from a secure website may only talk to secure servers.
     pub secure: bool,
+    /// It has a speaker that may be used.
+    pub sound: bool,
 }
 
 /// How a game was started. The relay only passes it on.
@@ -70,6 +75,8 @@ pub struct App {
     /// What the arrows have just moved to: a list scrolls there.
     reached: Option<Id>,
     menu: bool,
+    sound: Sound,
+    ear: Ear,
     /// The window for the number of players and robots.
     counts: bool,
     /// The field that the letters on the screen write into, for remote controls.
@@ -98,6 +105,7 @@ impl App {
             save.name = if device.tv { "TV".into() } else { format!("Player {}", 10 + rng.below(90)) };
         }
         let key = format!("{:x}{:x}", rng.next(), rng.next());
+        let speaker = device.sound;
         App {
             save,
             net: Net::new(key),
@@ -113,6 +121,8 @@ impl App {
             steps: 0,
             reached: None,
             menu: false,
+            sound: Sound::new(speaker),
+            ear: Ear::default(),
             counts: false,
             typing: None,
             search: Search { until: -1.0, ..Default::default() },
@@ -127,6 +137,14 @@ impl App {
     pub fn on(mut self, cc: &eframe::CreationContext) -> App {
         self.view = cc.wgpu_render_state.as_ref().map(crate::arena::render::Renderer::new);
         self
+    }
+    fn sounds(&mut self, ui: &mut Ui) {
+        let (mut fx, mut music) = (!self.save.quiet, !self.save.no_music);
+        let a = ui.checkbox(&mut fx, "Sounds").changed();
+        if ui.checkbox(&mut music, "Music").changed() || a {
+            (self.save.quiet, self.save.no_music) = (!fx, !music);
+            self.store();
+        }
     }
     fn store(&self) {
         if let Some(w) = &self.write {
@@ -406,6 +424,13 @@ impl App {
             self.letters(ui, &p);
         }
         self.reached = steer(&ctx, chosen);
+        // What was heard in the game, and a click for every button.
+        let mut ear = std::mem::take(&mut self.ear);
+        if ctx.output(|o| o.events.iter().any(|e| matches!(e, egui::output::OutputEvent::Clicked(_)))) {
+            ear.play(Sfx::Click, 0.8, 1.0);
+        }
+        (self.sound.fx, self.sound.music) = (!self.save.quiet, !self.save.no_music);
+        self.sound.hear(ear);
         // Seen from a sofa, it has to be plain what is chosen.
         if self.device.tv && let Some(f) = ctx.memory(|m| m.focused()) && let Some(r) = ctx.read_response(f) {
             ctx.debug_painter().rect_stroke(r.rect.expand(3.0), 8.0, Stroke::new(3.0, p.accent), StrokeKind::Outside);
@@ -464,6 +489,9 @@ impl App {
                 ui.add_space(16.0);
                 if ui.checkbox(&mut self.save.light, "Light colours").changed() {
                     self.store();
+                }
+                if self.device.sound {
+                    self.sounds(ui);
                 }
             });
         });
@@ -799,7 +827,7 @@ impl App {
                 });
             });
         });
-        let (act, say) = egui::CentralPanel::default()
+        let (act, say, ear) = egui::CentralPanel::default()
             .frame(Frame::new().inner_margin(Margin::symmetric(12, 6)).fill(p.bg))
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
@@ -831,11 +859,21 @@ impl App {
                 }
                 ui.add_space(4.0);
                 let can = !self.menu && !self.net.lost();
-                let mut cx = Cx { p: *p, art: &self.art, view: self.view.as_mut(), now, moving, tv: self.device.tv, seat: seat.filter(|_| can), names: &start.names, here: &here, leads: room.leads() && self.net.open, act: vec![], say: vec![] };
+                let mut cx = Cx { p: *p, art: &self.art, view: self.view.as_mut(), now, moving, tv: self.device.tv, seat: seat.filter(|_| can), names: &start.names, here: &here, leads: room.leads() && self.net.open, act: vec![], say: vec![], ear: Default::default() };
                 table.show(ui, &mut cx);
-                (cx.act, cx.say)
+                (cx.act, cx.say, cx.ear)
             })
             .inner;
+        self.ear = ear;
+        // The board games: every move, and the end.
+        if info.is_some_and(|i| i.most != theme::MOST) {
+            if over && self.over_at == Some(now) {
+                let lost = seat.is_some_and(|i| !table.line(&start.names, Some(i)).contains("You win"));
+                self.ear.play(if lost { Sfx::End } else { Sfx::Win }, 0.8, 1.0);
+            } else if !act.is_empty() {
+                self.ear.play(Sfx::Click, 0.8, 0.8);
+            }
+        }
         act.into_iter().for_each(|v: Value| self.net.act(v));
         say.into_iter().for_each(|v| self.net.say(v));
         self.game = Some((start, table));
@@ -863,6 +901,9 @@ impl App {
             if ui.add_sized(size, Button::new("Leave the room")).clicked() {
                 self.net.leave();
                 close = true;
+            }
+            if self.device.sound {
+                self.sounds(ui);
             }
             close
         });

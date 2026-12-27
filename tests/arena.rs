@@ -12,20 +12,24 @@ struct Show {
     view: Option<Renderer>,
     table: Box<dyn Table>,
     now: f64,
+    heard: Vec<hexaplay::sound::Sfx>,
+    music: usize,
 }
 impl eframe::App for Show {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let p = hexa_ui::Palette::new(&hexa_ui::PLAY, true);
         let names = ["Ann".to_string(), "Bob".to_string()];
-        let mut cx = Cx { p, art: &self.art, view: self.view.as_mut(), now: self.now, moving: true, tv: false, seat: Some(0), names: &names, here: &[true, true], leads: false, act: vec![], say: vec![] };
+        let mut cx = Cx { p, art: &self.art, view: self.view.as_mut(), now: self.now, moving: true, tv: false, seat: Some(0), names: &names, here: &[true, true], leads: false, act: vec![], say: vec![], ear: Default::default() };
         self.table.show(ui, &mut cx);
+        self.heard.extend(cx.ear.list.iter().map(|s| s.0));
+        self.music += cx.ear.music.is_some() as usize;
     }
 }
 fn harness(size: (f32, f32)) -> Harness<'static, Show> {
     Harness::builder().with_size(vec2(size.0, size.1)).wgpu().build_eframe(|cc| {
         cc.egui_ctx.set_fonts(hexa_ui::fonts());
         hexa_ui::install(&cc.egui_ctx, &hexa_ui::PLAY);
-        Show { art: Art::new(&cc.egui_ctx), view: cc.wgpu_render_state.as_ref().map(Renderer::new), table: arena::make("coins", 2, None, 1).unwrap(), now: 0.0 }
+        Show { art: Art::new(&cc.egui_ctx), view: cc.wgpu_render_state.as_ref().map(Renderer::new), table: arena::make("coins", 2, None, 1).unwrap(), now: 0.0, heard: vec![], music: 0 }
     })
 }
 /// Draws the game after so many steps; the picture must not be empty.
@@ -111,4 +115,48 @@ fn on_a_phone_and_around_the_game() {
         n += 1;
     }
     shot(&mut h, "party5", n + 20, "wide-ranking");
+}
+
+/// Games played picture by picture, as people see them: they can be heard, and the moments that count are shown.
+fn alive(id: &str, robots: usize, shots: &[i32], sounds: &[hexaplay::sound::Sfx]) {
+    let mut h = harness((640.0, 400.0));
+    let mut t = arena::make(id, 2, Some(robots), 11).unwrap();
+    t.apply(None, &json!({"away": 0}), 0.0);
+    t.apply(None, &json!({"away": 1}), 0.0);
+    h.state_mut().table = t;
+    let mut n = 0;
+    while !h.state().table.over() {
+        n += 1;
+        let now = n as f64 / 30.0;
+        h.state_mut().now = now;
+        h.state_mut().table.apply(None, &json!({"t": 1}), now);
+        // Every second step is enough, and now and then the graphics card has to catch up.
+        if n % 2 == 0 || shots.contains(&n) {
+            h.step();
+        }
+        if n % 40 == 0 {
+            h.render().unwrap();
+        }
+        if shots.contains(&n) {
+            let d = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("shots").join("3d");
+            h.render().unwrap().save(d.join(format!("feel-{id}-{n}.png"))).unwrap();
+        }
+    }
+    let all = h.state().heard.clone();
+    let mut each: Vec<(String, usize)> = vec![];
+    all.iter().map(|s| format!("{s:?}")).for_each(|s| match each.iter_mut().find(|e| e.0 == s) { Some(e) => e.1 += 1, None => each.push((s, 1)) });
+    println!("{id}: {n} steps, music {}, {each:?}", h.state().music);
+    assert!(h.state().music > 100, "{id} has no music");
+    sounds.iter().for_each(|s| assert!(all.contains(s), "{id}: {s:?} is never heard"));
+}
+#[test]
+fn alive_bumpers() {
+    use hexaplay::sound::Sfx::*;
+    alive("bumpers", 4, &[80, 150, 200, 250, 300, 350, 400, 450, 500, 550, 600, 640, 680, 720], &[Count, Go, Bump, Out, Punch]);
+}
+#[test]
+fn alive_coins_and_races() {
+    use hexaplay::sound::Sfx::*;
+    alive("coins", 2, &[140, 300, 500, 900, 1480, 1500, 1520], &[Count, Go, Coin, Tick]);
+    alive("hurdles", 2, &[200, 300, 400, 460, 500], &[Jump, Land, Fin]);
 }

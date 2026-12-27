@@ -14,7 +14,9 @@ pub const DT: f32 = 1.0 / HZ as f32;
 /// Time to read what the game is about, before it starts.
 pub const READY: i32 = 105;
 /// Steps after the end, to see who has won.
-pub const AFTER: i32 = 75;
+pub const AFTER: i32 = 110;
+/// Games that need no button: there it hits whoever stands in front.
+const FISTS: [&str; 18] = ["bumpers", "colours", "meteors", "hotbomb", "tilt", "bull", "chairs", "ghosts", "lasers", "plates", "coins", "crown", "sheep", "eggs", "ducks", "road", "doors", "maze"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Goal {
@@ -60,6 +62,8 @@ pub struct Hero {
     pub tap: bool,
     pub flick: Option<usize>,
     pub was: bool,
+    /// Steps until the next blow.
+    pub fist: i32,
     pub stun: i32,
     /// For the games: numbers, and what a robot has in mind.
     pub a: f32,
@@ -212,7 +216,7 @@ impl W {
         let h = (0..n)
             .map(|i| Hero {
                 p: O, v: O, face: v(0.0, 0.0, 1.0), home: O, on: true, out: None, fin: None, score: 0, bot: i >= people,
-                skill: 0.35 + rng.below(50) as f32 / 100.0, i: In::default(), tap: false, flick: None, was: false, stun: 0,
+                skill: 0.35 + rng.below(50) as f32 / 100.0, i: In::default(), tap: false, flick: None, was: false, fist: 0, stun: 0,
                 a: 0.0, b: 0.0, c: 0.0, k: 0, wait: 0, aim: O, tag: String::new(), far: 0.0,
             })
             .collect();
@@ -649,6 +653,35 @@ impl W {
         who
     }
 
+    pub fn fists(&self) -> bool {
+        FISTS.contains(&self.mini.id)
+    }
+    /// The button hits whoever stands in front, and throws them back.
+    fn punch(&mut self) {
+        for i in self.live() {
+            self.h[i].fist -= 1;
+            let (p, f) = (self.h[i].p, self.h[i].face);
+            let front: Vec<usize> = self.live().into_iter().filter(|j| {
+                let d = self.h[*j].p - p;
+                *j != i && d.flat().len() < self.r * 2.0 + 0.75 && d.y.abs() < 1.0 && d.flat().unit().dot(f) > 0.4
+            }).collect();
+            if self.h[i].bot && !front.is_empty() && self.h[i].fist < -20 {
+                let k = 0.07 * self.h[i].skill;
+                self.h[i].tap |= self.chance(k);
+            }
+            if !self.hit(i) || self.h[i].fist > 0 {
+                continue;
+            }
+            self.h[i].fist = 20;
+            let k = if self.look == Body::OnBall { 5.0 } else { 9.0 };
+            self.h[i].v += f * (k * 0.3);
+            for j in front {
+                let d = ((self.h[j].p - p).flat().unit() + f).unit();
+                self.knock(j, d * k);
+            }
+        }
+    }
+
     // The clock ---------------------------------------------------------------------------
 
     pub fn step(&mut self) {
@@ -661,6 +694,9 @@ impl W {
             }
         }
         if self.t > 0 && self.end.is_none() {
+            if self.fists() {
+                self.punch();
+            }
             (self.mini.tick)(self);
             self.move_things();
             if self.over() {

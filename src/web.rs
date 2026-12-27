@@ -38,7 +38,7 @@ pub fn start() {
             .expect("the page has a canvas");
         let make = |cc: &eframe::CreationContext| {
             let write = Box::new(|t: &str| set_setting("hexaplay", t));
-            let device = Device { tv: is_tv(), server: page_server(), room: page_room(), search: can_search(), secure: secure() };
+            let device = Device { tv: is_tv(), server: page_server(), room: page_room(), search: can_search(), secure: secure(), sound: true };
             Ok(Box::new(App::new(&cc.egui_ctx, get_setting("hexaplay").as_deref(), Some(write), Rng::from_time(), device).on(cc)) as Box<dyn eframe::App>)
         };
         match eframe::WebRunner::new().start(canvas, eframe::WebOptions { wgpu_options: crate::gpu::modest(), ..Default::default() }, Box::new(make)).await {
