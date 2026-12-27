@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 pub const PORT: u16 = 47800;
 /// Relay and players must speak the same language. Raise it when messages or games change.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct Member {

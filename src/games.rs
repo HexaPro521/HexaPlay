@@ -4,6 +4,7 @@
 use crate::art::{Art, FLAG, MINE};
 use crate::rng::Rng;
 use crate::rules::{blocks, chess, four, small::{Dir, Field}, snakes, sudoku};
+use crate::arena::world::Level;
 use crate::theme;
 use eframe::egui::{Align2, Color32, CursorIcon, Event, FontFamily, FontId, Id, Key, Modal, Modifiers, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, vec2};
 use hexa_ui::Palette;
@@ -105,7 +106,7 @@ pub trait Table {
 }
 
 /// `n` players, and robots in the 3D games; the same seed makes the same game on every device.
-pub fn make(id: &str, n: usize, robots: Option<usize>, seed: u64) -> Option<Box<dyn Table>> {
+pub fn make(id: &str, n: usize, robots: Option<usize>, level: Level, seed: u64) -> Option<Box<dyn Table>> {
     let g = info(id)?;
     if !(g.least..=g.most).contains(&n) || n + robots.unwrap_or(0) > theme::MOST {
         return None;
@@ -117,7 +118,7 @@ pub fn make(id: &str, n: usize, robots: Option<usize>, seed: u64) -> Option<Box<
         "sudoku" => Box::new(Together::new(n, seed)),
         "chess" => Box::new(Chess { all: vec![chess::Board::default()], moves: vec![], gave_up: None, pick: None, promote: None, moved: -9.0, at: None }),
         "four" => Box::new(Four { game: four::Four::default(), at: -9.0, key: None }),
-        _ => return crate::arena::make(id, n, robots, seed).or_else(|| crate::party::make(id, n, seed)),
+        _ => return crate::arena::make(id, n, robots, level, seed).or_else(|| crate::party::make(id, n, seed)),
     })
 }
 
@@ -1116,8 +1117,8 @@ mod tests {
     #[test]
     fn nonsense_does_no_harm() {
         for g in all() {
-            let mut t = make(g.id, g.least, None, 4).unwrap();
-            assert!(make(g.id, g.most + 1, None, 4).is_none());
+            let mut t = make(g.id, g.least, None, Level::Normal, 4).unwrap();
+            assert!(make(g.id, g.most + 1, None, Level::Normal, 4).is_none());
             for v in [json!(null), json!(99), json!(-1), json!("x"), json!([]), json!([-1, 5, 7]), json!([500, true]), json!({"rows": 900}), json!({"out": 77})] {
                 t.apply(Some(0), &v, 0.0);
                 t.apply(None, &v, 0.0);

@@ -695,7 +695,7 @@ pub const ALL: [Mini; 17] = [
         },
     },
     Mini {
-        id: "moon", name: "Moon landing", about: "Gently, please", how: "Hold the button to brake. Too fast and you bounce up again.", goal: First, secs: 60,
+        id: "moon", name: "Moon landing", about: "Gently, please", how: "Land gently three times. Hold the button to brake. Too fast and you bounce up again.", goal: First, secs: 60,
         start: |w| {
             w.row(0.0, 2.2);
             (w.floor, w.push, w.theme, w.look) = (Floor::None, false, 3, Body::Ship);
@@ -718,13 +718,19 @@ pub const ALL: [Mini; 17] = [
                 h.a = burn as i32 as f32;
                 h.v.y += if burn { 10.5 } else { -5.5 } * DT;
                 h.p.y += h.v.y * DT;
-                h.far = -h.p.y;
-                h.tag = format!("{:.0}", h.v.y.abs() * 10.0);
+                h.far = h.k as f32 * 30.0 - h.p.y;
+                h.tag = format!("{:.0}  {}", h.v.y.abs() * 10.0, "●".repeat(h.k as usize));
                 if h.p.y > 14.0 { (h.p.y, h.v.y) = (14.0, 0.0) }
                 if h.p.y <= 0.0 {
                     h.p.y = 0.0;
                     if h.v.y > -2.0 {
-                        w.done(i);
+                        h.k += 1;
+                        if h.k >= 3 {
+                            w.done(i);
+                        } else {
+                            h.v.y = 10.5;
+                            w.burst(w.h[i].p, GOLD);
+                        }
                     } else {
                         h.v.y = 8.0;
                         w.burst(w.h[i].p, ORANGE);
@@ -734,7 +740,7 @@ pub const ALL: [Mini; 17] = [
         },
         bot: |w, i| {
             let h = &w.h[i];
-            let ok = (2.0 * 4.6 * h.p.y).sqrt() * (0.55 + 0.42 * h.skill) + 1.5 + (1.0 - h.skill) * sin(w.t as f32 * 0.07 + i as f32) * 0.8;
+            let ok = (2.0 * 4.6 * h.p.y + 3.0).sqrt() * (0.5 + 0.46 * h.skill) + (1.0 - h.skill) * sin(w.t as f32 * 0.07 + i as f32) * 0.8;
             (O, -h.v.y > ok)
         },
     },

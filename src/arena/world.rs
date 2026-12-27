@@ -15,6 +15,30 @@ pub const DT: f32 = 1.0 / HZ as f32;
 pub const READY: i32 = 105;
 /// Steps after the end, to see who has won.
 pub const AFTER: i32 = 110;
+/// How good the robots are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Level {
+    Easy,
+    #[default]
+    Normal,
+    Hard,
+    /// Some of each.
+    Mixed,
+}
+impl Level {
+    pub const ALL: [Level; 4] = [Level::Easy, Level::Normal, Level::Hard, Level::Mixed];
+    /// From 0 to 1; `x` from 0 to a half makes them differ.
+    fn skill(self, x: f32, rng: &mut Rng) -> f32 {
+        match self {
+            Level::Easy => x * 0.4,
+            Level::Normal => 0.35 + x,
+            Level::Hard => 0.88 + x * 0.24,
+            Level::Mixed => Level::ALL[rng.below(3)].skill(x, rng),
+        }
+    }
+}
+/// Below this, a robot is slow and hesitates.
+const CLUMSY: f32 = 0.25;
 /// Games that need no button: there it hits whoever stands in front.
 const FISTS: [&str; 18] = ["bumpers", "colours", "meteors", "hotbomb", "tilt", "bull", "chairs", "ghosts", "lasers", "plates", "coins", "crown", "sheep", "eggs", "ducks", "road", "doors", "maze"];
 
@@ -209,14 +233,14 @@ impl W {
     pub fn robots(people: usize) -> usize {
         match people { 0..=4 => 4 - people, _ => 6usize.saturating_sub(people) }
     }
-    pub fn new(mini: &'static Mini, people: usize, robots: usize, seed: u64) -> W {
+    pub fn new(mini: &'static Mini, people: usize, robots: usize, level: Level, seed: u64) -> W {
         let mut rng = Rng::new(seed);
         // Nobody can win alone.
         let n = (people + robots).clamp(2, MOST);
         let h = (0..n)
             .map(|i| Hero {
                 p: O, v: O, face: v(0.0, 0.0, 1.0), home: O, on: true, out: None, fin: None, score: 0, bot: i >= people,
-                skill: 0.35 + rng.below(50) as f32 / 100.0, i: In::default(), tap: false, flick: None, was: false, fist: 0, stun: 0,
+                skill: { let x = rng.below(50) as f32 / 100.0; level.skill(x, &mut rng) }, i: In::default(), tap: false, flick: None, was: false, fist: 0, stun: 0,
                 a: 0.0, b: 0.0, c: 0.0, k: 0, wait: 0, aim: O, tag: String::new(), far: 0.0,
             })
             .collect();
@@ -666,7 +690,7 @@ impl W {
                 *j != i && d.flat().len() < self.r * 2.0 + 0.75 && d.y.abs() < 1.0 && d.flat().unit().dot(f) > 0.4
             }).collect();
             if self.h[i].bot && !front.is_empty() && self.h[i].fist < -20 {
-                let k = 0.07 * self.h[i].skill;
+                let k = 0.07 * self.h[i].skill + if self.h[i].skill > 0.86 { 0.06 } else { 0.0 };
                 self.h[i].tap |= self.chance(k);
             }
             if !self.hit(i) || self.h[i].fist > 0 {
@@ -689,7 +713,11 @@ impl W {
         for i in 0..self.n() {
             if self.h[i].bot && self.t > 0 && self.end.is_none() && self.playing(i) {
                 self.h[i].wait -= 1;
-                let (d, a) = (self.mini.bot)(self, i);
+                let (mut d, a) = (self.mini.bot)(self, i);
+                if self.h[i].skill < CLUMSY {
+                    // Now and then it stands there and thinks.
+                    d = if (self.t + i as i32 * 37) % 100 < 14 { O } else { d * 0.85 };
+                }
                 self.set(i, d, a);
             }
         }

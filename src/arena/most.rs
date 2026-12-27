@@ -207,7 +207,7 @@ pub const ALL: [Mini; 21] = [
         bot: |w, i| {
             let p = w.things[0].p;
             let near = w.near(i).is_some_and(|j| (w.h[j].p - w.h[i].p - w.h[i].face).flat().len() < 0.9 && (w.h[j].p - p).flat().len() < 2.4);
-            (w.to(i, p + w.things[0].v * w.h[i].skill), near && w.chance(0.1))
+            (w.to(i, p + w.things[0].v * (0.25 * w.h[i].skill)), near && w.chance(0.02 + 0.16 * w.h[i].skill))
         },
     },
     Mini {
@@ -963,7 +963,7 @@ pub const ALL: [Mini; 21] = [
             let home = w.of(50).find(|b| b.o == i).map_or(O, |b| b.p);
             let have = w.of(1).filter(|t| t.o == i).count();
             let late = w.t > (w.mini.secs - 6) * HZ;
-            if have as f32 >= 1.0 + w.h[i].skill * 4.0 || late && have > 0 {
+            if have as f32 >= 0.9 + w.h[i].skill * 2.0 || late && have > 0 {
                 return (w.to(i, home), false);
             }
             (best(w, i, 1, |t| if t.o == i { 0.0 } else { 1.0 }).map_or(O, |p| w.to(i, p)), false)
@@ -1043,10 +1043,10 @@ pub const ALL: [Mini; 21] = [
             let Some(j) = prey else { return (w.stroll(i, 4.0), false) };
             let q = w.h[j].p - w.h[j].face * 0.9;
             let behind = (w.h[j].p - p).flat().unit().dot(w.h[j].face) > 0.5;
-            if w.h[i].skill > 0.5 && w.t / 40 % 3 == i as i32 % 3 {
+            if w.h[i].skill < 0.6 && w.t / 40 % 3 == i as i32 % 3 {
                 return (w.stroll(i, 4.0), false);
             }
-            (if behind { w.to(i, w.h[j].p) } else { w.to(i, q + w.h[j].face.side() * 0.8) }, behind && (w.h[j].p - p).len() < 2.5 && w.chance(0.1))
+            (if behind { w.to(i, w.h[j].p) } else { w.to(i, q + w.h[j].face.side() * 0.8) }, behind && (w.h[j].p - p).len() < 2.5 && w.chance(0.02 + 0.16 * w.h[i].skill))
         },
     },
     Mini {
@@ -1090,7 +1090,8 @@ pub const ALL: [Mini; 21] = [
             // On a road there is no waiting; between two it looks at the next one.
             let on = (0..5).any(|k| (k as f32 * 2.0 - 4.0 - p.z).abs() < 0.76);
             let next = (0..5).map(|k| k as f32 * 2.0 - 4.0).filter(|c| (c - p.z) * s > 0.5).min_by(|a, b| (a - p.z).abs().total_cmp(&(b - p.z).abs()));
-            let care = 0.5 + 0.35 * w.h[i].skill;
+            // Good ones know how small a gap is enough.
+            let care = 0.95 - 0.42 * w.h[i].skill;
             let free = next.is_none_or(|c| !w.of(1).any(|t| (t.p.z - c).abs() < 0.5 && { let x = (p.x - t.p.x) * t.v.x.signum(); x > -t.d.x / 2.0 - 0.5 && x < t.d.x / 2.0 + 0.4 + t.v.x.abs() * care }));
             (if on || free { v(0.0, 0.0, s) } else { O }, false)
         },

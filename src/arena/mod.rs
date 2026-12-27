@@ -16,7 +16,7 @@ use eframe::egui::{Align2, Color32, CornerRadius, Event, FontId, Key, Pos2, Rect
 use math::*;
 use render::{Cam, FLAT, Renderer, Scene, Shape, turn};
 use serde_json::{Value, json};
-use world::{Body, DT, Floor, Fx, Goal, HZ, Mini, READY, W};
+use world::{Body, DT, Floor, Fx, Goal, HZ, Level, Mini, READY, W};
 
 pub fn all() -> impl Iterator<Item = &'static Mini> {
     last::ALL.iter().chain(&most::ALL).chain(&race::ALL).chain(&skill::ALL)
@@ -332,10 +332,10 @@ fn cam(w: &W, seat: Option<usize>, was: &[V3], k: f32) -> Cam {
 }
 /// The picture in the list of games: robots play it for a moment.
 pub fn thumb(r: &mut Renderer, slot: usize, m: &'static Mini) {
-    let mut w = W::new(m, 0, 4, 7);
+    let mut w = W::new(m, 0, 4, Level::Normal, 7);
     (0..READY + 110).for_each(|_| w.step());
     if w.mini.id == "bridge" {
-        w = W::new(m, 0, 4, 7);
+        w = W::new(m, 0, 4, Level::Normal, 7);
         (0..READY + 40).for_each(|_| w.step());
     }
     let c = cam(&w, None, &[], 1.0);
@@ -367,6 +367,7 @@ pub struct Arena {
     seed: u64,
     people: usize,
     robots: usize,
+    level: Level,
     was: Scene,
     now: Scene,
     was_p: Vec<V3>,
@@ -377,7 +378,7 @@ pub struct Arena {
 }
 
 /// With so many robots, or as many as it takes for a good game.
-pub fn make(id: &str, people: usize, robots: Option<usize>, seed: u64) -> Option<Box<dyn Table>> {
+pub fn make(id: &str, people: usize, robots: Option<usize>, level: Level, seed: u64) -> Option<Box<dyn Table>> {
     let cup = CUPS.iter().find(|c| c.0 == id).map(|c| {
         let mut games: Vec<&'static Mini> = all().collect();
         crate::rng::Rng::new(seed ^ 0xC0FFEE).shuffle(&mut games);
@@ -386,9 +387,9 @@ pub fn make(id: &str, people: usize, robots: Option<usize>, seed: u64) -> Option
     });
     let mini = cup.as_ref().map(|c| c.games[0]).or_else(|| find(id))?;
     let robots = robots.unwrap_or(W::robots(people));
-    let w = W::new(mini, people, robots, seed);
+    let w = W::new(mini, people, robots, level, seed);
     let now = draw(&w);
-    let mut a = Arena { cup, seed, people, robots, was: Scene::default(), was_p: w.h.iter().map(|h| h.p).collect(), now, w, at: -9.0, beat: None, hands: Hands::default(), feel: Default::default() };
+    let mut a = Arena { cup, seed, people, robots, level, was: Scene::default(), was_p: w.h.iter().map(|h| h.p).collect(), now, w, at: -9.0, beat: None, hands: Hands::default(), feel: Default::default() };
     if let Some(c) = &mut a.cup {
         c.total = vec![0; a.w.n()];
     }
@@ -409,7 +410,7 @@ impl Arena {
                         c.done = true;
                     } else {
                         let robots: Vec<bool> = self.w.h.iter().map(|h| h.bot).collect();
-                        self.w = W::new(c.games[c.at], self.people, self.robots, self.seed.wrapping_add(c.at as u64 * 7919));
+                        self.w = W::new(c.games[c.at], self.people, self.robots, self.level, self.seed.wrapping_add(c.at as u64 * 7919));
                         self.w.h.iter_mut().zip(robots).for_each(|(h, b)| h.bot = b);
                         self.now = Scene::default();
                     }
@@ -784,7 +785,7 @@ mod tests {
     use super::*;
 
     fn play(m: &'static Mini, people: usize, robots: usize, seed: u64) -> W {
-        let mut w = W::new(m, people, robots, seed);
+        let mut w = W::new(m, people, robots, Level::Normal, seed);
         while !w.over_for_good() {
             w.step();
             assert!(w.t < m.secs * HZ + 200, "{} does not end", m.id);
@@ -832,6 +833,48 @@ mod tests {
     fn every_game_can_be_won() {
         [&last::ALL[..], &most::ALL, &race::ALL, &skill::ALL].into_iter().for_each(|g| can_be_won(4, g));
     }
+    /// Two easy ones against two hard ones: who is ahead? A half would be luck, as with the plates.
+    #[test]
+    fn hard_ones_are_better() {
+        let (mut bad, mut sum, mut n) = (vec![], 0.0, 0.0);
+        for m in all().filter(|m| !matches!(m.id, "football" | "tug" | "plates")) {
+            let mut won = 0.0;
+            for seed in 0..24 {
+                let mut w = W::new(m, 0, 4, Level::Normal, seed * 31 + 3);
+                for i in 0..4 {
+                    // Not always the same places.
+                    let hard = (i + seed as usize) % 2 == 0;
+                    w.h[i].skill = if hard { 0.88 + i as f32 * 0.03 } else { 0.02 + i as f32 * 0.05 };
+                }
+                while !w.over_for_good() {
+                    w.step();
+                }
+                for i in 0..4 {
+                    for j in (0..4).filter(|j| (i + seed as usize) % 2 == 0 && (j + seed as usize) % 2 == 1) {
+                        won += match w.place(i).cmp(&w.place(j)) { std::cmp::Ordering::Less => 1.0, std::cmp::Ordering::Equal => 0.5, _ => 0.0 } / 96.0;
+                    }
+                }
+            }
+            println!("level {:10} {:.0}%", m.id, won * 100.0);
+            (sum, n) = (sum + won, n + 1.0);
+            if won < 0.55 { bad.push(m.id) }
+        }
+        println!("level all {:.0}%", sum / n * 100.0);
+        assert!(sum / n > 0.75 && bad.is_empty(), "{bad:?}");
+    }
+    /// Also with only easy or only hard ones, every game comes to its end.
+    #[test]
+    fn all_levels_play() {
+        for m in all() {
+            for level in Level::ALL {
+                let mut w = W::new(m, 0, 5, level, 8);
+                while !w.over_for_good() {
+                    w.step();
+                    assert!(w.t < m.secs * HZ + 200, "{} does not end", m.id);
+                }
+            }
+        }
+    }
     #[test]
     fn a_dozen_can_stay_in_or_collect() {
         can_be_won(12, &last::ALL);
@@ -863,7 +906,7 @@ mod tests {
         for m in all() {
             for (people, robots) in [(0, 4), (2, 2), (6, 0), (3, 29), (32, 0)] {
                 let run = || {
-                    let mut w = W::new(m, people, robots, 99);
+                    let mut w = W::new(m, people, robots, Level::Mixed, 99);
                     let mut r = crate::rng::Rng::new(3);
                     for _ in 0..READY + 500 {
                         for i in 0..people {
@@ -885,7 +928,7 @@ mod tests {
     }
     #[test]
     fn a_party_counts_the_points() {
-        let mut a = make("party5", 2, None, 4).unwrap();
+        let mut a = make("party5", 2, None, Level::Normal, 4).unwrap();
         let mut n = 0;
         while !a.over() {
             a.apply(None, &json!({"t": 8}), 0.0);

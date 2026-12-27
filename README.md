@@ -20,7 +20,8 @@ than six in a game, the points go down evenly from 13 for the first place to 0 f
 
 Everybody plays at the same time. **Players and robots** in the room sets how many people play at the most and how many robots
 join, up to 32 together; people who find no place watch. On *Automatic*, robots fill the places up to four (six if there are more
-than four). A robot goes on for somebody who leaves. Every game explains itself before it starts. They need only a stick and one button:
+than four). A robot goes on for somebody who leaves.
+The robots are *easy*, *normal*, *hard* or *mixed*. Every game explains itself before it starts. They need only a stick and one button:
 
 | | Stick | Button |
 |---|---|---|

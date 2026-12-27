@@ -1,5 +1,6 @@
 //! The window: finding a server, the room, and the frame around a game.
 
+use crate::arena::world::Level;
 use crate::art::Art;
 use crate::games::{self, Cx, Info, Table, bold};
 use crate::net::{Net, News};
@@ -23,6 +24,7 @@ pub struct Save {
     /// Most players in a game, and robots in the 3D games: without a number, as many as a game needs.
     pub most: Option<usize>,
     pub robots: Option<usize>,
+    pub level: Level,
 }
 /// What this device is.
 #[derive(Clone, Debug, Default)]
@@ -48,6 +50,8 @@ struct Start {
     seed: u64,
     #[serde(default)]
     robots: Option<usize>,
+    #[serde(default)]
+    level: Level,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -216,7 +220,7 @@ impl App {
                     if s.names.len() != s.seats.len() {
                         continue;
                     }
-                    let Some(mut t) = games::make(&s.game, s.seats.len(), s.robots, s.seed) else { continue };
+                    let Some(mut t) = games::make(&s.game, s.seats.len(), s.robots, s.level, s.seed) else { continue };
                     log.iter().for_each(|(who, v)| t.apply(s.seats.iter().position(|i| i == who), v, -9.0));
                     self.game = Some((s, t));
                 }
@@ -241,6 +245,9 @@ impl App {
     pub fn playing_points(&self) -> Option<Vec<i32>> {
         self.game.as_ref().and_then(|g| g.1.points())
     }
+    pub fn save_level(&self) -> String {
+        format!("{:?}", self.save.level)
+    }
     /// How many steps this device has seen, for tests.
     pub fn steps(&self) -> usize {
         self.steps
@@ -264,7 +271,7 @@ impl App {
         // The board games have no robots.
         let robots = self.save.robots.filter(|_| g.most == theme::MOST).map(|r| r.min(theme::MOST - who.len()));
         if who.len() >= g.least {
-            let s = Start { game: g.id.into(), seats: who.iter().map(|m| m.id).collect(), names: who.into_iter().map(|m| m.name).collect(), seed: self.rng.next() >> 12, robots };
+            let s = Start { game: g.id.into(), seats: who.iter().map(|m| m.id).collect(), names: who.into_iter().map(|m| m.name).collect(), seed: self.rng.next() >> 12, robots, level: self.save.level };
             self.net.start(json!(s));
         }
     }
@@ -317,6 +324,16 @@ impl App {
                 let to = if add.abs() == 5 { (to as f32 / 5.0).round() as i32 * 5 } else { to };
                 self.save.robots = Some(to.clamp(0, (theme::MOST - people) as i32) as usize);
             }
+            ui.label("How good the robots are");
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                for l in Level::ALL {
+                    let b = ui.add_sized([70.0, 42.0], Button::selectable(self.save.level == l, format!("{l:?}")).frame_when_inactive(true));
+                    if b.clicked() {
+                        self.save.level = l;
+                    }
+                }
+            });
             let (people, robots) = self.count();
             ui.label(RichText::new(format!("The next 3D game: {people} + {robots} = {} of {}", people + robots, theme::MOST)).color(p.dim));
             let mut done = false;
@@ -704,7 +721,8 @@ impl App {
             if room.leads() {
                 let (a, b) = app.count();
                 let t = format!("{a} player{} + {b} robot{}: change", if a == 1 { "" } else { "s" }, if b == 1 { "" } else { "s" });
-                let r = ui.add_sized([240.0, 34.0], Button::new(t)).on_hover_text("How many play in the 3D games, up to 32");
+                let t = t.replace(": change", &format!(" ({}): change", format!("{:?}", app.save.level).to_lowercase()));
+                let r = ui.add_sized([300.0, 34.0], Button::new(t)).on_hover_text("How many play in the 3D games, up to 32");
                 r.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Players and robots"));
                 if r.clicked() {
                     app.counts = true;

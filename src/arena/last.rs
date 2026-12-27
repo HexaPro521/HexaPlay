@@ -491,7 +491,11 @@ pub const ALL: [Mini; 23] = [
             let p = w.h[i].p;
             let k = w.h[i].skill;
             let away = w.dodge(i, 1, 2.0);
-            ((up * (6.0 + 6.0 * k) - p * 0.14 * (0.4 + k) + away * 0.4).unit() * if p.len() < 1.0 && up.len() < 0.05 { 0.0 } else { 1.0 }, false)
+            // Good ones feel at once which way it tips; the others are a little wrong.
+            let wrong = dir(w.t as f32 * 0.05 + i as f32 * 2.0) * ((1.0 - k) * 0.35);
+            // A little uphill of the middle, and there in time not to slide past it.
+            let calm = (up.unit() * (up.len() * 25.0).min(2.2) - p - w.h[i].v * 0.35) * 0.5;
+            ((up * (7.0 * (1.0 - k)) + calm * k - p * 0.08 + away * (0.4 + k) + wrong).unit() * if p.len() < 1.0 && up.len() < 0.05 { 0.0 } else { 1.0 }, false)
         },
     },
     Mini {
@@ -970,13 +974,17 @@ pub const ALL: [Mini; 23] = [
             let bad = danger(w);
             let go = |w: &W, n: Option<usize>| n.map_or(w.to(i, w.mid(at)), |n| w.to(i, w.mid(n)));
             if bad[at] {
+                // Slow ones look at the bomb first.
+                if ((w.t + i as i32 * 13) % 30) as f32 >= 30.0 - (1.0 - w.h[i].skill) * 18.0 {
+                    return (O, false);
+                }
                 let n = w.route(at, |c| w.grid[c] == 0, |c| !bad[c]);
                 return (go(w, n), false);
             }
             // Next to a crate or a player: a bomb, if there is a way out.
             let near = w.next_to(at).iter().any(|n| w.grid[*n] == 1) || w.near(i).is_some_and(|j| (w.h[j].p - w.h[i].p).len() < 1.6);
             let mid = (w.mid(at) - w.h[i].p).flat().len() < 0.3;
-            if near && mid && w.of(1).all(|t| t.o != i) && w.chance(0.05 + 0.12 * w.h[i].skill) {
+            if near && mid && w.of(1).all(|t| t.o != i) && w.chance(0.1) {
                 let burns = blast(w, at, w.h[i].k + w.t / (30 * HZ));
                 if w.route(at, |c| w.grid[c] == 0, |c| !burns.contains(&c) && !bad[c]).is_some() {
                     return (O, true);
@@ -1037,8 +1045,11 @@ pub const ALL: [Mini; 23] = [
         },
         bot: |w, i| {
             let Some(j) = w.near(i) else { return (O, false) };
-            let q = (w.h[j].p + w.h[j].v * 0.5 - w.h[i].p).flat();
-            if w.h[i].b < 0.0 && q.len() < 9.0 && w.chance(0.015 + 0.04 * w.h[i].skill) {
+            // Good ones aim at where the other one will be, and not at a wall.
+            let far = (w.h[j].p - w.h[i].p).len();
+            let q = (w.h[j].p + w.h[j].v * (far / 8.5 * w.h[i].skill) - w.h[i].p).flat();
+            let wall = w.h[i].skill > 0.6 && (1..10).any(|k| w.cell(w.h[i].p + q * (k as f32 / 10.0)).is_some_and(|c| w.grid[c] > 0));
+            if w.h[i].b < 0.0 && !wall && q.len() < 9.0 && w.chance(0.015 + 0.07 * w.h[i].skill) {
                 w.h[i].c = 4.0;
             }
             w.h[i].c -= 1.0;
@@ -1046,7 +1057,7 @@ pub const ALL: [Mini; 23] = [
                 let r = w.both(0.1 + 0.3 * (1.0 - w.h[i].skill));
                 return ((q.unit() + q.unit().side() * r).unit(), w.h[i].c == 1.0);
             }
-            (if w.of(1).any(|t| (t.p - w.h[i].p).len() < 3.0) { w.dodge(i, 1, 2.0) } else { w.stroll(i, 5.0) }, false)
+            (if w.of(1).any(|t| t.o != i && (t.p - w.h[i].p).len() < 0.8 + 3.6 * w.h[i].skill) { w.dodge(i, 1, 2.0) } else { w.stroll(i, 5.0) }, false)
         },
     },
     Mini {

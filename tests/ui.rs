@@ -480,10 +480,15 @@ fn players_and_robots() {
     }
     assert!(sees(&t, "1 + 31 = 32 of 32"), "more than 32, or fewer");
     shot(&mut t, "tv_counts");
+    press(&mut t, Key::ArrowDown);
+    to(&mut t, &[Key::ArrowLeft], "Hard");
+    press(&mut t, Key::Enter);
+    shot(&mut t, "tv_levels");
     to(&mut t, &[Key::ArrowDown, Key::ArrowRight], "Done");
     press(&mut t, Key::Enter);
     t.run_steps(5);
     assert!(!sees(&t, "of 32"));
+    assert_eq!(t.state().save_level(), "Hard");
 
     // By touch at the size of a phone; two people, of whom only one may play, and no robots.
     let (mut a, mut b) = two(&r);

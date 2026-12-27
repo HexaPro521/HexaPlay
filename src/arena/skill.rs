@@ -158,7 +158,7 @@ pub const ALL: [Mini; 17] = [
             }
         },
         bot: |w, i| {
-            if w.h[i].b == 0.0 { w.h[i].b = 0.3 + 0.4 * w.rnd() }
+            if w.h[i].b == 0.0 { w.h[i].b = (0.5 + w.both(0.08 + 0.42 * (1.0 - w.h[i].skill))).max(0.1) }
             (O, w.h[i].a < w.h[i].b && w.mash(i, 2.2))
         },
     },
