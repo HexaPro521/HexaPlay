@@ -1,7 +1,7 @@
 # HexaPlay
 
 HexaPlay is 22 games for several people over a relay server, for Windows, Android, Android TV and the browser, written in Rust with egui/eframe.
-It is one of fourteen Hexa apps that look and work alike. `README.md` says what it can do.
+It is one of the Hexa apps, which look and work alike. `README.md` says what it can do.
 
 ## Code
 - `relay.rs`: the server. `Hub` knows rooms and people but no games; the rest is the network and the website it hands out.
