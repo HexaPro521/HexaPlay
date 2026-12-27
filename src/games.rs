@@ -5,7 +5,7 @@ use crate::art::{Art, FLAG, MINE};
 use crate::rng::Rng;
 use crate::rules::{blocks, chess, four, small::{Dir, Field}, snakes, sudoku};
 use crate::theme;
-use eframe::egui::{Align2, Color32, CursorIcon, FontFamily, FontId, Id, Key, Modal, Modifiers, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, vec2};
+use eframe::egui::{Align2, Color32, CursorIcon, Event, FontFamily, FontId, Id, Key, Modal, Modifiers, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, vec2};
 use hexa_ui::Palette;
 use serde_json::{Value, json};
 
@@ -104,19 +104,34 @@ fn enter(ui: &Ui) -> bool {
     let a = hit(ui, Key::Enter);
     hit(ui, Key::Space) || a
 }
-/// Arrow keys or WASD. They would also walk through the buttons, so those lose them.
-fn direction(ui: &Ui) -> Option<Dir> {
+/// Arrow keys or WASD, all that came since the last picture: a slow TV may get two at once. Not while a button is chosen.
+fn directions(ui: &Ui) -> Vec<Dir> {
     if ui.memory(|m| m.focused().is_some()) {
-        return None;
+        return vec![];
     }
-    [(Key::ArrowLeft, Key::A, Dir::Left), (Key::ArrowRight, Key::D, Dir::Right), (Key::ArrowUp, Key::W, Dir::Up), (Key::ArrowDown, Key::S, Dir::Down)]
-        .into_iter()
-        .find(|k| hit(ui, k.0) || hit(ui, k.1))
-        .map(|k| k.2)
+    let all = [(Key::ArrowLeft, Key::A, Dir::Left), (Key::ArrowRight, Key::D, Dir::Right), (Key::ArrowUp, Key::W, Dir::Up), (Key::ArrowDown, Key::S, Dir::Down)];
+    ui.input_mut(|i| {
+        let mut got = vec![];
+        i.events.retain(|e| match e {
+            Event::Key { key, pressed: true, modifiers, .. } if !modifiers.any() => match all.iter().find(|k| k.0 == *key || k.1 == *key) {
+                Some(k) => {
+                    got.push(k.2);
+                    false
+                }
+                None => true,
+            },
+            _ => true,
+        });
+        got
+    })
 }
 /// Moves a mark over a board with the arrow keys.
 fn walk(ui: &Ui, at: &mut Option<(usize, usize)>, w: usize, h: usize) {
-    let Some(d) = direction(ui) else { return };
+    for d in directions(ui) {
+        step(d, at, w, h);
+    }
+}
+fn step(d: Dir, at: &mut Option<(usize, usize)>, w: usize, h: usize) {
     let Some((x, y)) = *at else {
         *at = Some((w / 2, h / 2));
         return;
@@ -172,7 +187,7 @@ fn ask<T: Copy>(ui: &Ui, title: &str, columns: usize, all: &[(&str, T)]) -> Opti
             ui.horizontal(|ui| {
                 for (i, (name, v)) in row.iter().enumerate() {
                     let b = ui.add_sized([if columns > 3 { 44.0 } else { 96.0 }, 40.0], eframe::egui::Button::new(*name));
-                    if r + i == 0 && ui.memory(|m| m.focused().is_none()) {
+                    if r + i == 0 && crate::ui::unchosen(&b) {
                         b.request_focus();
                     }
                     if b.clicked() {
@@ -214,7 +229,7 @@ impl Table for Snakes {
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx) {
         use snakes::{H, READY, W};
         let area = ui.available_rect_before_wrap();
-        let resp = ui.interact(area, ui.scope_id().with("snakes"), Sense::click_and_drag());
+        let resp = ui.interact(area, ui.scope_id().with("snakes"), Sense::CLICK | Sense::DRAG);
         resp.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Snakes"));
         // On a phone, the field stands upright: left is up in the game, and the other way round.
         let tall = area.height() > area.width() * 1.05;
@@ -225,10 +240,9 @@ impl Table for Snakes {
             Dir::Right => Dir::Down,
             Dir::Down => Dir::Right,
         };
-        let turn = direction(ui).or_else(|| self.swipe.read(&resp)).map(flip);
-        if let (Some(d), Some(s)) = (turn, cx.seat)
-            && self.game.all[s].alive
-        {
+        let mut turns = directions(ui);
+        turns.extend(self.swipe.read(&resp));
+        for d in turns.into_iter().map(flip).filter(|_| cx.seat.is_some_and(|s| self.game.all[s].alive)) {
             cx.act.push(json!(match d { Dir::Left => 0, Dir::Right => 1, Dir::Up => 2, Dir::Down => 3 }));
         }
         if cx.leads && !self.game.over() {
@@ -347,15 +361,19 @@ impl Battle {
         let before = self.own.lines;
         let mut down = false;
         let g = &mut self.own;
-        match direction(ui).or_else(|| self.swipe.read(resp)) {
-            Some(Dir::Left) => drop(g.slide(-1)),
-            Some(Dir::Right) => drop(g.slide(1)),
-            Some(Dir::Up) => drop(g.turn()),
-            Some(Dir::Down) => {
-                down = g.fall(&mut self.rng);
-                next = cx.now + g.pace();
+        let mut keys = directions(ui);
+        keys.extend(self.swipe.read(resp));
+        for d in keys {
+            match d {
+                _ if down => {}
+                Dir::Left => drop(g.slide(-1)),
+                Dir::Right => drop(g.slide(1)),
+                Dir::Up => drop(g.turn()),
+                Dir::Down => {
+                    down = g.fall(&mut self.rng);
+                    next = cx.now + g.pace();
+                }
             }
-            None => {}
         }
         if resp.clicked() {
             g.turn();
@@ -413,7 +431,7 @@ impl Table for Battle {
         self.me = cx.seat;
         let n = self.alive.len();
         let area = ui.available_rect_before_wrap();
-        let resp = ui.interact(area, ui.scope_id().with("blocks"), Sense::click_and_drag());
+        let resp = ui.interact(area, ui.scope_id().with("blocks"), Sense::CLICK | Sense::DRAG);
         resp.widget_info(|| WidgetInfo::labeled(Role::Image, true, format!("Blocks, {} rows", self.own.lines)));
         if let Some(s) = cx.seat {
             if self.alive[s] && !self.own.over && !self.over() {
@@ -596,7 +614,7 @@ impl Table for Hunt {
                 let i = index(x, y);
                 let (f, own) = (self.field.cells[i], self.owner[i]);
                 let q = Rect::from_min_size(r.min + vec2(x as f32, y as f32) * c, vec2(c, c));
-                let resp = ui.interact(q, ui.scope_id().with(("mine", i)), Sense::click());
+                let resp = ui.interact(q, ui.scope_id().with(("mine", i)), Sense::CLICK);
                 let free = plays && !f.open && own.is_none();
                 resp.widget_info(|| WidgetInfo::labeled(Role::Button, free, format!("Field {i}")));
                 if free && (resp.clicked() || resp.secondary_clicked()) {
@@ -705,7 +723,7 @@ impl Table for Together {
             let (x, y) = (i % 9, i / 9);
             let q = Rect::from_min_size(r.min + vec2(x as f32, y as f32) * c, vec2(c, c));
             let d = self.at(i);
-            let resp = ui.interact(q, ui.scope_id().with(("cell", i)), Sense::click());
+            let resp = ui.interact(q, ui.scope_id().with(("cell", i)), Sense::CLICK);
             resp.widget_info(|| WidgetInfo::labeled(Role::Button, plays, format!("Row {} column {} {}", y + 1, x + 1, if d > 0 { d.to_string() } else { "empty".into() })));
             if plays && resp.clicked() {
                 self.at = Some((x, y));
@@ -828,7 +846,7 @@ impl Table for Chess {
         for s in 0..64u8 {
             let q = place(s);
             let p = b.sq[s as usize];
-            let resp = ui.interact(q, ui.scope_id().with(("square", s)), Sense::click());
+            let resp = ui.interact(q, ui.scope_id().with(("square", s)), Sense::CLICK);
             resp.widget_info(|| {
                 let who = match p { 0 => "", 1.. => " white", _ => " black" };
                 WidgetInfo::labeled(Role::Button, mine, format!("{}{}{who}", (b'a' + s % 8) as char, s / 8 + 1))
@@ -936,11 +954,13 @@ impl Table for Four {
         let r = all.with_min_y(all.top() + c);
         let mut play = None;
         if mine {
-            match direction(ui) {
-                Some(Dir::Left) => self.key = Some(self.key.map_or(3, |k| (k + W - 1) % W)),
-                Some(Dir::Right) => self.key = Some(self.key.map_or(3, |k| (k + 1) % W)),
-                Some(Dir::Down) => play = self.key,
-                _ => {}
+            for d in directions(ui) {
+                match d {
+                    Dir::Left => self.key = Some(self.key.map_or(3, |k| (k + W - 1) % W)),
+                    Dir::Right => self.key = Some(self.key.map_or(3, |k| (k + 1) % W)),
+                    Dir::Down => play = self.key,
+                    Dir::Up => {}
+                }
             }
             if cx.tv {
                 self.key.get_or_insert(3);
@@ -952,7 +972,7 @@ impl Table for Four {
         let mut show = self.key;
         for col in 0..W {
             let q = Rect::from_min_size(all.min + vec2(col as f32 * c, 0.0), vec2(c, all.height()));
-            let resp = ui.interact(q, ui.scope_id().with(("four", col)), Sense::click());
+            let resp = ui.interact(q, ui.scope_id().with(("four", col)), Sense::CLICK);
             let free = mine && g.height(col) < H;
             resp.widget_info(|| WidgetInfo::labeled(Role::Button, free, format!("Column {}", col + 1)));
             if free && resp.hovered() && ui.input(|i| i.pointer.is_moving()) {

@@ -5,7 +5,7 @@ use crate::games::{self, Cx, Info, Table, bold};
 use crate::net::{Net, News};
 use crate::rng::Rng;
 use crate::theme;
-use eframe::egui::{self, Align2, Button, Color32, FontId, Frame, Id, Key, Margin, Modal, Modifiers, Panel, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, vec2};
+use eframe::egui::{self, Align2, Button, Color32, Event, FontId, Frame, Id, Key, Margin, Modal, Modifiers, Order, Panel, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, vec2};
 use hexa_ui::{PLAY, Palette};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -213,7 +213,9 @@ impl App {
     /// With a remote control, or once an arrow key is used, something has to be chosen first.
     fn first(&self, r: &Response) {
         let arrow = r.ctx.input(|i| [Key::ArrowDown, Key::ArrowUp, Key::ArrowLeft, Key::ArrowRight].iter().any(|k| i.key_pressed(*k)));
-        if (self.device.tv || arrow) && r.ctx.memory(|m| m.focused().is_none()) {
+        // Under a popup nothing gets chosen, or the arrows would never reach the popup.
+        let under = (self.menu || r.ctx.memory(|m| m.top_modal_layer().is_some())) && r.layer_id.order == Order::Background;
+        if (self.device.tv || arrow) && !under && unchosen(r) {
             r.request_focus();
         }
     }
@@ -221,6 +223,7 @@ impl App {
     pub fn show(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
+        let chosen = ctx.memory(|m| m.focused());
         if ctx.cumulative_pass_nr() < 2 && !self.net.open && !self.net.busy() && self.search.until < 0.0 {
             if let Some(s) = self.device.server.clone() {
                 self.connect(&ctx, &s);
@@ -290,6 +293,7 @@ impl App {
         if self.typing.is_some() {
             self.letters(ui, &p);
         }
+        steer(&ctx, chosen);
         // Seen from a sofa, it has to be plain what is chosen.
         if self.device.tv && let Some(f) = ctx.memory(|m| m.focused()) && let Some(r) = ctx.read_response(f) {
             ctx.debug_painter().rect_stroke(r.rect.expand(3.0), 8.0, Stroke::new(3.0, p.accent), StrokeKind::Outside);
@@ -449,7 +453,7 @@ impl App {
                 ui.horizontal(|ui| {
                     for (i, c) in row.iter().enumerate() {
                         let b = ui.add_sized([38.0, 38.0], Button::new(if *c == ' ' { "_".into() } else { c.to_string() }));
-                        if r + i == 0 && ui.memory(|m| m.focused().is_none()) {
+                        if r + i == 0 && unchosen(&b) {
                             b.request_focus();
                         }
                         if b.clicked() && t.chars().count() < if f == Field::Server { 120 } else { 16 } {
@@ -515,11 +519,20 @@ impl App {
             if !room.members.iter().any(|m| m.play && m.here) {
                 app.first(&check);
             }
+            if check.gained_focus() {
+                check.scroll_to_me(None);
+            }
             if check.changed() {
                 app.net.play(plays);
             }
-            if wide && ui.button("Leave the room").clicked() {
-                app.net.leave();
+            if wide {
+                let r = ui.button("Leave the room");
+                if r.gained_focus() {
+                    r.scroll_to_me(None);
+                }
+                if r.clicked() {
+                    app.net.leave();
+                }
             }
         };
         let tiles = |app: &mut App, ui: &mut Ui| {
@@ -700,6 +713,60 @@ impl App {
             self.menu = false;
             ui.memory_mut(|m| m.focused().into_iter().for_each(|f| m.surrender_focus(f)));
         }
+    }
+}
+
+/// Whether the first choice of a window should be taken: nothing is chosen, or only something under the window.
+pub fn unchosen(r: &Response) -> bool {
+    let Some(f) = r.ctx.memory(|m| m.focused()) else { return true };
+    let under = r.ctx.read_response(f).is_some_and(|o| o.layer_id != r.layer_id && o.layer_id.order == Order::Background);
+    under && r.layer_id.order != Order::Background
+}
+/// Moves to the next button with the arrow keys. egui does that by itself, but it also goes to buttons under a popup,
+/// sees nothing that lies too far to the side, and takes one step when two keys come at once.
+fn steer(ctx: &egui::Context, before: Option<Id>) {
+    if ctx.text_edit_focused() {
+        return;
+    }
+    let keys: Vec<Key> = ctx.input(|i| i.events.iter().filter_map(|e| match e { Event::Key { key, pressed: true, modifiers, .. } if !modifiers.any() => Some(*key), _ => None }).collect());
+    let keys: Vec<Key> = keys.into_iter().filter(|k| matches!(k, Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown)).collect();
+    if keys.is_empty() {
+        return;
+    }
+    ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+    // Chosen just now, because of this very key.
+    let Some(from) = ctx.memory(|m| m.focused()).filter(|f| before == Some(*f)) else { return };
+    let Some(layer) = ctx.read_response(from).map(|r| r.layer_id) else { return };
+    let all: Vec<(Id, Rect)> = ctx.viewport(|v| v.this_pass.widgets.get_layer(layer).filter(|w| w.enabled && w.sense.is_focusable() && w.sense.senses_click()).map(|w| (w.id, w.rect)).collect());
+    let mut at = from;
+    for k in keys {
+        let Some(r) = all.iter().find(|w| w.0 == at).map(|w| w.1) else { break };
+        // Turned so that "down" is where to go: how far, and how far to the side.
+        let turned = |r: Rect| match k {
+            Key::ArrowDown => (r.y_range(), r.x_range()),
+            Key::ArrowUp => (egui::Rangef::new(-r.max.y, -r.min.y), r.x_range()),
+            Key::ArrowRight => (r.x_range(), r.y_range()),
+            _ => (egui::Rangef::new(-r.max.x, -r.min.x), r.y_range()),
+        };
+        let (go, side) = turned(r);
+        let level = matches!(k, Key::ArrowLeft | Key::ArrowRight);
+        let next = all.iter().filter(|w| w.0 != at).filter_map(|w| {
+            let (g, s) = turned(w.1);
+            if g.min < go.center() || g.center() <= go.center() {
+                return None;
+            }
+            let far = (g.min - go.max).max(0.0);
+            let off = (s.min - side.max).max(side.min - s.max).max(0.0);
+            // Left and right stay in their row, more or less.
+            (!level || off <= 40.0 + far).then_some((far + off * 2.0 + (s.center() - side.center()).abs() * 0.05, w.0))
+        });
+        if let Some((_, id)) = next.min_by(|a, b| a.0.total_cmp(&b.0)) {
+            at = id;
+        }
+    }
+    if at != from {
+        ctx.memory_mut(|m| m.request_focus(at));
+        ctx.request_repaint();
     }
 }
 

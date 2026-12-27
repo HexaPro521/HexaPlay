@@ -234,3 +234,39 @@ fn everything_with_a_remote_control() {
     assert!(sees(&t, "Leave the room"));
     assert!(games::ALL.len() == 6);
 }
+
+/// A popup takes the selection, wherever that was, and keeps it: nothing under it can be reached.
+#[test]
+fn a_remote_control_stays_in_the_popup() {
+    let r = Relay::start(0).unwrap();
+    let mut t = player("TV", 3, (960.0, 540.0), true);
+    let press = |h: &mut H, all: &[Key]| {
+        for k in all {
+            h.key_press(*k);
+            h.run_steps(3);
+        }
+    };
+    connect(&mut t, &r);
+    t.run_steps(3);
+    press(&mut t, &[Key::Enter]);
+    until(&mut [&mut t], "the room", |x| members(x[0]) == 1);
+    // Whatever is chosen in the room, the arrows find the way in the popup, and stop at its edges.
+    for before in [&[][..], &[Key::ArrowDown], &[Key::Enter, Key::ArrowRight], &[Key::ArrowRight, Key::ArrowRight]] {
+        press(&mut t, before);
+        press(&mut t, &[Key::Escape, Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp]);
+        assert!(sees(&t, "Stay"));
+        press(&mut t, &[Key::Enter]);
+        assert!(!sees(&t, "Stay") && members(&t) == 1, "after {before:?}");
+    }
+    press(&mut t, &[Key::Escape, Key::ArrowDown, Key::ArrowDown, Key::ArrowRight]);
+    shot(&mut t, "tv_leave");
+    press(&mut t, &[Key::Enter]);
+    until(&mut [&mut t], "out of the room", |x| sees(x[0], "New room"));
+    // Letters in a popup: the first one is chosen, and two presses at once are two steps.
+    press(&mut t, &[Key::ArrowUp, Key::Enter]);
+    t.key_press(Key::ArrowRight);
+    t.key_press(Key::ArrowRight);
+    t.run_steps(3);
+    press(&mut t, &[Key::Enter]);
+    assert!(sees(&t, "TVC"));
+}
