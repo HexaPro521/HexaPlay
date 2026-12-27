@@ -5,10 +5,20 @@ use super::render::Shape;
 use super::world::{Body, DT, Floor, Goal::{Last, Most}, HZ, Mini, W, ball, body, cube};
 use crate::theme::*;
 
-/// A stage with everybody in a row.
+/// A stage with everybody in a row, and something of their own in front of each.
 fn stage(w: &mut W, theme: usize, high: f32, back: f32) {
-    let x = w.n() as f32 * 1.1 + 0.6;
     w.row(1.2, 2.2);
+    (w.floor, w.push, w.theme) = (Floor::Rect(w.n() as f32 * 1.1 + 0.6, 2.6), false, theme);
+    let x = w.wide(2.2) + 0.6;
+    w.view(v(0.0, high / 2.0, -back / 2.0), v(x, high / 2.0 + 0.3, 2.2 + back / 2.0), 0.35);
+}
+/// A stage where all look at the same: many stand in several rows.
+fn hall(w: &mut W, theme: usize, high: f32, back: f32) {
+    if w.n() <= 8 {
+        return stage(w, theme, high, back);
+    }
+    let x = 9.4;
+    w.crowd(0.4, 2.2, 8.6, 0.95);
     (w.floor, w.push, w.theme) = (Floor::Rect(x, 2.6), false, theme);
     w.view(v(0.0, high / 2.0, -back / 2.0), v(x, high / 2.0 + 0.3, 2.2 + back / 2.0), 0.35);
 }
@@ -24,7 +34,7 @@ pub const ALL: [Mini; 17] = [
     Mini {
         id: "clock", name: "Stop the clock", about: "Count in your head", how: "The clock goes dark. Press the button at exactly the time that is asked for.", goal: Most, secs: 45,
         start: |w| {
-            stage(w, 6, 3.0, 1.0);
+            hall(w, 6, 3.0, 1.0);
             w.s[0] = 6.0 + w.pick(5) as f32;
         },
         tick: |w| {
@@ -135,7 +145,7 @@ pub const ALL: [Mini; 17] = [
                 let mut order: Vec<usize> = (0..w.n()).filter(|i| w.h[*i].k == 0 && w.h[*i].a > 0.0).collect();
                 order.sort_by(|a, b| w.h[*b].a.total_cmp(&w.h[*a].a));
                 for (n, i) in order.into_iter().enumerate() {
-                    w.score(i, [5, 3, 2, 1, 1, 1][n]);
+                    w.score(i, [5, 3, 2, 1, 1, 1][n.min(5)]);
                 }
             } else if t == long + 49 {
                 w.s[0] = 0.4 + w.rnd() * 0.6;
@@ -155,7 +165,7 @@ pub const ALL: [Mini; 17] = [
     Mini {
         id: "copy", name: "Copy the dance", about: "One step more each time", how: "Look at the arrows, then repeat them with the stick.", goal: Last, secs: 110,
         start: |w| {
-            stage(w, 7, 3.4, 0.6);
+            hall(w, 7, 3.4, 0.6);
             (0..3).for_each(|_| { let k = w.pick(4) as i32; w.q.push(k) });
         },
         tick: |w| {
@@ -211,7 +221,7 @@ pub const ALL: [Mini; 17] = [
     Mini {
         id: "quickdraw", name: "Quick draw", about: "Wait for it…", how: "Press the button as soon as it says NOW. Too early costs a point.", goal: Most, secs: 60,
         start: |w| {
-            stage(w, 4, 2.6, 0.6);
+            hall(w, 4, 2.6, 0.6);
             w.s[0] = 70.0 + w.rnd() * 100.0;
         },
         tick: |w| {
@@ -300,8 +310,8 @@ pub const ALL: [Mini; 17] = [
                 let x = if x == 0.0 { w.h[i].p.x } else { x };
                 w.add(cube(1, v(x, 0.0, -0.4), v(1.5, 0.36, 1.2), SEATS[i]).o(i));
             }
-            w.view(v(0.0, 2.2, 0.0), v(w.n() as f32 * 1.1 + 0.6, 2.6, 1.6), 0.25);
-            w.follow = v(0.0, 1.0, 0.0);
+            let x = w.wide(2.2);
+            w.view(v(0.0, 2.2, 0.0), v(x + 0.6, 2.6, 1.6), 0.25);
         },
         tick: |w| {
             for i in w.live() {
@@ -349,7 +359,6 @@ pub const ALL: [Mini; 17] = [
             // The picture goes up with the towers.
             let top = w.h.iter().map(|h| h.score).max().unwrap_or(0) as f32 * 0.36;
             w.cam.c.y += ((top - 1.0).max(2.2) - w.cam.c.y) * 0.08;
-            w.follow = O;
         },
         bot: |w, i| {
             let e = (w.h[i].c - w.h[i].b).abs();
@@ -416,7 +425,7 @@ pub const ALL: [Mini; 17] = [
         start: |w| {
             stage(w, 4, 2.4, 4.0);
             w.floor = Floor::Rect(w.n() as f32 * 1.1 + 0.6, 2.0);
-            w.add(cube(5, v(0.0, -0.4, -6.0), v(40.0, 0.2, 10.0), WATER));
+            w.add(cube(5, v(0.0, -0.4, -6.0), v(w.n() as f32 * 2.2 + 27.0, 0.2, 10.0), WATER));
             for i in 0..w.n() {
                 w.add(ball(1, v(w.h[i].p.x, -0.1, -3.2), 0.24, RED).o(i));
                 w.h[i].a = 40.0 + w.rnd() * 90.0;
@@ -463,7 +472,7 @@ pub const ALL: [Mini; 17] = [
     Mini {
         id: "count", name: "How many?", about: "Count the sheep", how: "Count them, then choose the number with left and right.", goal: Most, secs: 80,
         start: |w| {
-            stage(w, 0, 2.4, 8.0);
+            hall(w, 0, 2.4, 8.0);
             w.add(cube(5, v(0.0, -0.3, -6.0), v(30.0, 0.5, 9.0), WORLDS[0][3]));
             w.s[0] = -1.0;
         },
@@ -518,9 +527,9 @@ pub const ALL: [Mini; 17] = [
         },
     },
     Mini {
-        id: "cups", name: "Three cups", about: "Where is the ball?", how: "Watch the cups, then choose left, middle or right with the stick.", goal: Most, secs: 80,
+        id: "cups", name: "Three cups", about: "Where is the ball?", how: "Watch the cups, then choose left, middle or right with the stick. The quickest get more.", goal: Most, secs: 80,
         start: |w| {
-            stage(w, 7, 3.0, 4.0);
+            hall(w, 7, 3.0, 4.0);
             w.add(cube(5, v(0.0, 0.3, -2.8), v(8.5, 0.6, 1.8), WOOD));
             (0..3).for_each(|k| w.add(body(1, Shape::Cone, v(k as f32 * 2.6 - 2.6, 1.3, -2.8), v(1.4, 1.5, 1.4), RED).n(k)));
             w.add(ball(2, v(0.0, 0.85, -2.8), 0.26, WHITE));
@@ -563,12 +572,16 @@ pub const ALL: [Mini; 17] = [
                 for i in 0..w.n() {
                     if let Some(f) = w.h[i].flick {
                         w.h[i].k = [1, 3, 2, 2][f];
+                        w.h[i].b = t as f32;
                         w.h[i].face = [v(-1.0, 0.0, -0.4), v(1.0, 0.0, -0.4), v(0.0, 0.0, -1.0), v(0.0, 0.0, -1.0)][f].unit();
                         w.h[i].tag = "✔".into();
                     }
                 }
             } else if t == go + 92 {
                 w.text.clear();
+                let mut quick: Vec<usize> = w.live().into_iter().filter(|i| w.h[*i].k - 1 == ball).collect();
+                quick.sort_by(|a, b| w.h[*a].b.total_cmp(&w.h[*b].b));
+                quick.into_iter().take(3).enumerate().for_each(|(n, i)| w.h[i].score += 3 - n as i32);
                 for i in 0..w.n() {
                     let ok = w.h[i].k - 1 == ball;
                     w.h[i].tag = ["–", "◄", "▲", "►"][w.h[i].k as usize].into();
@@ -603,7 +616,8 @@ pub const ALL: [Mini; 17] = [
                 pins(w, i);
                 w.h[i].b = i as f32 * 0.3;
             }
-            w.view(v(0.0, 0.4, -4.4), v(w.n() as f32 * 1.1 + 0.3, 0.8, 6.8), 0.62);
+            let x = w.wide(2.2);
+            w.view(v(0.0, 0.4, -4.4), v(x + 0.3, 0.8, 6.8), 0.62);
         },
         tick: |w| {
             for i in w.live() {
@@ -714,6 +728,7 @@ pub const ALL: [Mini; 17] = [
             w.add(cube(5, v(0.0, -0.12, -10.0), v(x * 2.0, 0.2, 12.0), WORLDS[4][2]));
             (1..6).for_each(|k| w.add(cube(5, v(0.0, 0.0, -4.0 - 2.0 * k as f32), v(x * 2.0, 0.04, 0.06), WHITE)));
             w.h.iter_mut().for_each(|h| h.p.z = 8.0);
+            let x = w.wide(2.3);
             w.view(v(0.0, 0.8, -3.2), v(x, 1.6, 11.0), 0.7);
         },
         tick: |w| {
@@ -764,7 +779,7 @@ pub const ALL: [Mini; 17] = [
         id: "curling", name: "Curling", about: "Close to the middle", how: "Left and right: aim. Hold the button for strength, let go to slide. Three stones.", goal: Most, secs: 60,
         start: |w| {
             (w.floor, w.push, w.theme) = (Floor::None, false, 1);
-            w.row(5.6, 1.3);
+            w.squeeze(5.6, 1.3, 4.4);
             w.add(cube(5, v(0.0, -0.1, -1.0), v(10.0, 0.2, 16.0), WORLDS[1][2]));
             for (k, c) in [BLUE, WHITE, RED, WHITE].into_iter().enumerate() {
                 let r = [2.6, 1.8, 1.0, 0.35][k];
@@ -832,7 +847,9 @@ pub const ALL: [Mini; 17] = [
             w.view(v(0.0, 0.6, 0.0), v(8.0, 1.0, 2.6), 0.45);
             for i in 0..w.n() {
                 let s = if i % 2 == 0 { -1.0 } else { 1.0 };
-                w.h[i].p = v(s * (2.6 + (i / 2) as f32 * 1.4), 0.0, 0.25);
+                // Many stand closer, on both sides of the rope.
+                let gap = 1.4f32.min(4.9 / (w.n() / 2) as f32);
+                w.h[i].p = v(s * (2.6 + (i / 2) as f32 * gap), 0.0, if w.n() > 6 && i / 2 % 2 == 1 { -0.35 } else { 0.25 });
                 w.h[i].face = v(-s, 0.0, 0.0);
             }
             w.add(body(1, Shape::Ball, v(0.0, 0.75, 0.0), v(0.5, 0.5, 0.5), RED));
@@ -842,7 +859,9 @@ pub const ALL: [Mini; 17] = [
         tick: |w| {
             for i in w.live() {
                 if w.hit(i) {
-                    w.s[1] += if i % 2 == 0 { -0.24 } else { 0.24 };
+                    // A team pulls as strongly as its members do on average.
+                    let k = 0.72 / w.h.iter().enumerate().filter(|(j, _)| j % 2 == i % 2).count().max(3) as f32;
+                    w.s[1] += if i % 2 == 0 { -k } else { k };
                     w.h[i].k += 1;
                 }
             }
@@ -865,7 +884,7 @@ pub const ALL: [Mini; 17] = [
         id: "odd", name: "Odd one out", about: "One is different", how: "Run to the one that is not like the others and press the button.", goal: Most, secs: 60,
         start: |w| {
             (w.floor, w.fence, w.theme, w.look) = (Floor::Rect(7.0, 5.5), Some((6.7, 5.2)), 3, Body::Hero);
-            w.ring(1.0);
+            w.ring(if w.n() > 6 { 3.4 } else { 1.0 });
             w.speed = 5.5;
         },
         tick: |w| {
@@ -913,7 +932,7 @@ pub const ALL: [Mini; 17] = [
             }
         },
         bot: |w, i| {
-            let seen = (w.t as f32 - w.s[2]) > 24.0 + 90.0 * (1.0 - w.h[i].skill) + (i * 7) as f32;
+            let seen = (w.t as f32 - w.s[2]) > 24.0 + 90.0 * (1.0 - w.h[i].skill) + (i % 6 * 7) as f32;
             let Some(t) = w.of(1).find(|t| t.n == 1).cloned() else { return (w.to(i, O), false) };
             if !seen { return (w.stroll(i, 3.0) * 0.5, false) }
             let near = (t.p - w.h[i].p).flat().len() < 1.1;

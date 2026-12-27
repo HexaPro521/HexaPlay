@@ -22,6 +22,8 @@ It is one of the Hexa apps, which look and work alike. `README.md` says what it 
 - In `arena/` the rules may use only `+ - * /` and `sqrt` on numbers, and `sin`, `cos`, `dir` from its `math.rs`: those of the
   system differ between devices. Drawing may use anything.
 - The robots must be able to finish each game, but not always the same one first: `every_game_can_be_won` prints what they do.
+- Up to 32 (`theme::MOST`) play in every 3D game, so nothing may count on six: place heroes with `ring`, `crowd` or `squeeze`,
+  let more things come with `often` and `more`, and use `wide` if everybody has a lane. The tests play all games with 4, 12 and 32.
 - Raise `VERSION` in `net.rs` when messages or rules change; relay and players of different versions refuse each other.
 - The relay is open to a network: keep its limits (sizes, rates, rooms), and never let it read files.
 - Everything must work with arrows, Enter and Back (`Device::tv`), by touch at 390 x 844, and with a mouse.

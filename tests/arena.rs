@@ -25,12 +25,15 @@ fn harness(size: (f32, f32)) -> Harness<'static, Show> {
     Harness::builder().with_size(vec2(size.0, size.1)).wgpu().build_eframe(|cc| {
         cc.egui_ctx.set_fonts(hexa_ui::fonts());
         hexa_ui::install(&cc.egui_ctx, &hexa_ui::PLAY);
-        Show { art: Art::new(&cc.egui_ctx), view: cc.wgpu_render_state.as_ref().map(Renderer::new), table: arena::make("coins", 2, 1).unwrap(), now: 0.0 }
+        Show { art: Art::new(&cc.egui_ctx), view: cc.wgpu_render_state.as_ref().map(Renderer::new), table: arena::make("coins", 2, None, 1).unwrap(), now: 0.0 }
     })
 }
 /// Draws the game after so many steps; the picture must not be empty.
 fn shot(h: &mut Harness<'static, Show>, id: &str, steps: i32, name: &str) {
-    let mut t = arena::make(id, 2, 11).unwrap();
+    crowd(h, id, None, steps, name);
+}
+fn crowd(h: &mut Harness<'static, Show>, id: &str, robots: Option<usize>, steps: i32, name: &str) {
+    let mut t = arena::make(id, 2, robots, 11).unwrap();
     // Robots play for both.
     t.apply(None, &json!({"away": 0}), 0.0);
     t.apply(None, &json!({"away": 1}), 0.0);
@@ -65,6 +68,30 @@ fn another_third() {
 fn the_last_third() {
     some(2);
 }
+/// The same with 32 in a game.
+fn full(part: usize) {
+    let mut h = harness((640.0, 400.0));
+    for m in arena::all().skip(part).step_by(3) {
+        crowd(&mut h, m.id, Some(30), READY + 100, &format!("32-{}", m.id));
+    }
+}
+#[test]
+fn a_third_with_everybody() {
+    full(0);
+}
+#[test]
+fn another_third_with_everybody() {
+    full(1);
+}
+#[test]
+fn the_last_third_with_everybody() {
+    full(2);
+    let mut h = harness((390.0, 760.0));
+    crowd(&mut h, "paint", Some(30), READY + 100, "32-phone");
+    crowd(&mut h, "coins", Some(30), READY + 45 * 30 + 50, "32-phone-end");
+    let mut h = harness((960.0, 540.0));
+    crowd(&mut h, "coins", Some(30), READY + 45 * 30 + 50, "32-wide-end");
+}
 #[test]
 fn on_a_phone_and_around_the_game() {
     let mut h = harness((390.0, 760.0));
@@ -77,7 +104,7 @@ fn on_a_phone_and_around_the_game() {
     shot(&mut h, "bridge", READY + 40, "wide-bridge");
     shot(&mut h, "party5", 40, "wide-intro");
     // Far enough for the ranking after the first game.
-    let mut t = arena::make("party5", 2, 11).unwrap();
+    let mut t = arena::make("party5", 2, None, 11).unwrap();
     let mut n = 0;
     while t.points().unwrap().iter().all(|p| *p == 0) {
         t.apply(None, &json!({"t": 1}), 0.0);

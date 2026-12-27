@@ -17,6 +17,9 @@ pub struct Save {
     pub name: String,
     pub server: String,
     pub light: bool,
+    /// Most players in a game, and robots in the 3D games: without a number, as many as a game needs.
+    pub most: Option<usize>,
+    pub robots: Option<usize>,
 }
 /// What this device is.
 #[derive(Clone, Debug, Default)]
@@ -38,6 +41,8 @@ struct Start {
     seats: Vec<u32>,
     names: Vec<String>,
     seed: u64,
+    #[serde(default)]
+    robots: Option<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -65,6 +70,8 @@ pub struct App {
     /// What the arrows have just moved to: a list scrolls there.
     reached: Option<Id>,
     menu: bool,
+    /// The window for the number of players and robots.
+    counts: bool,
     /// The field that the letters on the screen write into, for remote controls.
     typing: Option<Field>,
     search: Search,
@@ -106,6 +113,7 @@ impl App {
             steps: 0,
             reached: None,
             menu: false,
+            counts: false,
             typing: None,
             search: Search { until: -1.0, ..Default::default() },
             qr: None,
@@ -185,12 +193,12 @@ impl App {
         for n in all {
             match n {
                 News::Start(v, log) => {
-                    (self.over_at, self.menu, self.game, self.steps) = (None, false, None, 0);
+                    (self.over_at, self.menu, self.counts, self.game, self.steps) = (None, false, false, None, 0);
                     let Ok(s) = serde_json::from_value::<Start>(v) else { continue };
                     if s.names.len() != s.seats.len() {
                         continue;
                     }
-                    let Some(mut t) = games::make(&s.game, s.seats.len(), s.seed) else { continue };
+                    let Some(mut t) = games::make(&s.game, s.seats.len(), s.robots, s.seed) else { continue };
                     log.iter().for_each(|(who, v)| t.apply(s.seats.iter().position(|i| i == who), v, -9.0));
                     self.game = Some((s, t));
                 }
@@ -230,20 +238,91 @@ impl App {
     fn begin(&mut self, g: &Info) {
         let Some(r) = &self.net.room else { return };
         let mut who: Vec<_> = r.members.iter().filter(|m| m.play && m.here).cloned().collect();
-        if g.most == 2 || who.len() > g.most {
+        let most = self.most().clamp(g.least, g.most);
+        if g.most == 2 || who.len() > most {
             self.rng.shuffle(&mut who);
         }
-        who.truncate(g.most);
+        who.truncate(most);
+        // The board games have no robots.
+        let robots = self.save.robots.filter(|_| g.most == theme::MOST).map(|r| r.min(theme::MOST - who.len()));
         if who.len() >= g.least {
-            let s = Start { game: g.id.into(), seats: who.iter().map(|m| m.id).collect(), names: who.into_iter().map(|m| m.name).collect(), seed: self.rng.next() >> 12 };
+            let s = Start { game: g.id.into(), seats: who.iter().map(|m| m.id).collect(), names: who.into_iter().map(|m| m.name).collect(), seed: self.rng.next() >> 12, robots };
             self.net.start(json!(s));
+        }
+    }
+    fn most(&self) -> usize {
+        self.save.most.unwrap_or(theme::MOST).clamp(1, theme::MOST)
+    }
+    /// How many players and robots the next 3D game has.
+    fn count(&self) -> (usize, usize) {
+        let here = self.net.room.as_ref().map_or(0, |r| r.members.iter().filter(|m| m.play && m.here).count());
+        let people = here.min(self.most());
+        let robots = self.save.robots.unwrap_or(crate::arena::world::W::robots(people)).min(theme::MOST - people);
+        // Nobody can win alone.
+        (people, robots.max(2usize.saturating_sub(people)))
+    }
+    fn counting(&mut self, ui: &mut Ui, p: &Palette) {
+        let (people, robots) = self.count();
+        let m = Modal::new(Id::unique("counts")).show(ui.ctx(), |ui| {
+            ui.set_width(300.0);
+            ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
+            ui.label(RichText::new("Players and robots").font(bold(20.0)));
+            // Four buttons around a number; what they add, or nothing.
+            let steps = |ui: &mut Ui, what: &str, now: String| {
+                let mut add = 0;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for (n, t) in [(-5, "−5"), (-1, "−1"), (0, ""), (1, "+1"), (5, "+5")] {
+                        if n == 0 {
+                            ui.add_sized([76.0, 42.0], egui::Label::new(RichText::new(&now).font(bold(20.0)).color(p.accent)));
+                            continue;
+                        }
+                        let b = ui.add_sized([48.0, 42.0], Button::new(t));
+                        b.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{what} {t}")));
+                        if b.clicked() {
+                            add = n;
+                        }
+                    }
+                });
+                add
+            };
+            ui.label(format!("Players, at the most ({people} ready)"));
+            let add = steps(ui, "Players", self.most().to_string());
+            if add != 0 {
+                self.save.most = Some((self.most() as i32 + add).clamp(1, theme::MOST as i32) as usize);
+            }
+            ui.label("Robots in the 3D games");
+            let add = steps(ui, "Robots", self.save.robots.map_or("auto".into(), |r| r.to_string()));
+            if add != 0 {
+                // From one or two, a step of five goes to five.
+                let to = robots as i32 + add;
+                let to = if add.abs() == 5 { (to as f32 / 5.0).round() as i32 * 5 } else { to };
+                self.save.robots = Some(to.clamp(0, (theme::MOST - people) as i32) as usize);
+            }
+            let (people, robots) = self.count();
+            ui.label(RichText::new(format!("The next 3D game: {people} + {robots} = {} of {}", people + robots, theme::MOST)).color(p.dim));
+            let mut done = false;
+            ui.horizontal(|ui| {
+                if ui.add_sized([146.0, 42.0], Button::new("Automatic")).on_hover_text("Everybody plays, and robots fill up to four").clicked() {
+                    (self.save.most, self.save.robots) = (None, None);
+                }
+                let r = hexa_ui::primary_sized(ui, &PLAY, "Done", vec2(146.0, 42.0));
+                self.first(&r);
+                done = r.clicked();
+            });
+            done
+        });
+        if m.inner || m.should_close() {
+            self.counts = false;
+            self.store();
+            ui.memory_mut(|m| m.focused().into_iter().for_each(|f| m.surrender_focus(f)));
         }
     }
     /// With a remote control, or once an arrow key is used, something has to be chosen first.
     fn first(&self, r: &Response) {
         let arrow = r.ctx.input(|i| [Key::ArrowDown, Key::ArrowUp, Key::ArrowLeft, Key::ArrowRight].iter().any(|k| i.key_pressed(*k)));
         // Under a popup nothing gets chosen, or the arrows would never reach the popup.
-        let under = (self.menu || r.ctx.memory(|m| m.top_modal_layer().is_some())) && r.layer_id.order == Order::Background;
+        let under = (self.menu || self.counts || r.ctx.memory(|m| m.top_modal_layer().is_some())) && r.layer_id.order == Order::Background;
         if (self.device.tv || arrow) && !under && unchosen(r) {
             r.request_focus();
         }
@@ -318,6 +397,10 @@ impl App {
         }
         if self.menu {
             self.menu(ui);
+        }
+        self.counts &= self.game.is_none() && self.net.room.as_ref().is_some_and(|r| r.leads());
+        if self.counts {
+            self.counting(ui, &p);
         }
         if self.typing.is_some() {
             self.letters(ui, &p);
@@ -590,6 +673,16 @@ impl App {
                 });
             });
             ui.add_space(6.0);
+            if room.leads() {
+                let (a, b) = app.count();
+                let t = format!("{a} player{} + {b} robot{}: change", if a == 1 { "" } else { "s" }, if b == 1 { "" } else { "s" });
+                let r = ui.add_sized([240.0, 34.0], Button::new(t)).on_hover_text("How many play in the 3D games, up to 32");
+                r.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Players and robots"));
+                if r.clicked() {
+                    app.counts = true;
+                }
+                ui.add_space(6.0);
+            }
             ui.horizontal(|ui| {
                 let n = games::FLAT.len();
                 for (flat, name) in [(false, format!("3D games ({})", games::all().len() - n)), (true, format!("Board and puzzle ({n})"))] {

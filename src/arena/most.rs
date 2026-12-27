@@ -57,10 +57,11 @@ fn field(w: &mut W, x: f32, z: f32, theme: usize) {
     (w.floor, w.fence, w.theme) = (Floor::Rect(x, z), Some((x - 0.3, z - 0.3)), theme);
 }
 fn bases(w: &mut W, r: f32) {
-    w.ring(r);
+    w.circle(r);
+    let wide = (r * TAU / w.n() as f32 * 0.96).min(2.4);
     for i in 0..w.n() {
         let p = w.h[i].p;
-        w.add(body(50, Shape::Tube, p.at(0.03), v(2.4, 0.06, 2.4), SEATS[i]).o(i));
+        w.add(body(50, Shape::Tube, p.at(0.03), v(wide, 0.06, wide), SEATS[i]).o(i));
         w.h[i].home = p;
     }
 }
@@ -70,7 +71,7 @@ pub const ALL: [Mini; 21] = [
         id: "coins", name: "Coin rain", about: "Gold for the quickest", how: "Collect coins, red ones count 3. Bombs cost 3.", goal: Most, secs: 45,
         start: |w| field(w, 7.0, 5.5, 4),
         tick: |w| {
-            if w.t % 11 == 0 {
+            if w.t % w.often(11) == 0 {
                 let p = v(w.both(6.3), 9.0, w.both(4.8));
                 let (r, n, c) = match w.pick(10) { 0..=5 => (0.32, 1, GOLD), 6 => (0.42, 3, RED), _ => (0.42, -3, COAL) };
                 w.add(ball(1, p, r, c).n(n).v(v(0.0, -7.0, 0.0)));
@@ -133,7 +134,10 @@ pub const ALL: [Mini; 21] = [
     Mini {
         id: "crown", name: "Keep the crown", about: "All against the one who has it", how: "Touch the crown's owner to take it. Every moment with it counts.", goal: Most, secs: 45,
         start: |w| {
-            field(w, 7.0, 5.5, 0);
+            let k = w.big();
+            field(w, 7.0 * k, 5.5 * k, 0);
+            w.view(v(0.0, 0.0, 0.4), v(7.4 * k, 1.0, 7.0 * k), 0.9);
+            w.ring(4.5 * k);
             w.s[0] = -1.0;
             w.add(body(1, Shape::Ring, v(0.0, 0.5, 0.0), v(0.9, 4.0, 0.9), GOLD));
         },
@@ -182,7 +186,7 @@ pub const ALL: [Mini; 21] = [
         start: |w| {
             field(w, 7.0, 5.5, 3);
             w.bounce = 1.0;
-            w.add(body(1, Shape::Tube, v(0.0, 0.04, 0.0), v(2.8, 0.08, 2.8), GOLD));
+            w.add(body(1, Shape::Tube, v(0.0, 0.04, 0.0), v(2.8 * w.big(), 0.08, 2.8 * w.big()), GOLD));
         },
         tick: |w| {
             if w.t % 70 == 1 {
@@ -194,7 +198,7 @@ pub const ALL: [Mini; 21] = [
             w.walk();
             if w.t % 10 == 0 {
                 for i in w.live() {
-                    if (w.h[i].p - w.things[0].p).flat().len() < 1.4 {
+                    if (w.h[i].p - w.things[0].p).flat().len() < 1.4 * w.big() {
                         w.h[i].score += 1;
                     }
                 }
@@ -212,7 +216,7 @@ pub const ALL: [Mini; 21] = [
             (w.floor, w.theme) = (Floor::Disc(7.6), 0);
             bases(w, 6.0);
             w.ring(3.0);
-            for _ in 0..7 {
+            for _ in 0..w.more(7) {
                 let p = v(w.both(2.0), 0.4, w.both(2.0));
                 w.add(ball(1, p, 0.42, WHITE));
             }
@@ -251,7 +255,7 @@ pub const ALL: [Mini; 21] = [
                 if t.v.len() > 4.2 {
                     t.v = t.v.unit() * 4.2;
                 }
-                if let Some(i) = w.get(50, |b| (b.p - t.p).flat().len() < 1.15).map(|b| b.o) {
+                if let Some(i) = w.thing(50, t.p).filter(|b| (b.p - t.p).flat().len() < 1.15).map(|b| b.o) {
                     w.score(i, 1);
                     w.burst(t.p, SEATS[i]);
                     (t.p, t.v) = (v(w.both(1.5), 0.4, w.both(1.5)), O);
@@ -280,7 +284,7 @@ pub const ALL: [Mini; 21] = [
             w.view(v(0.0, 0.0, 0.3), v(7.8, 0.8, 7.4), 0.95);
         },
         tick: |w| {
-            if w.t % 26 == 1 && w.of(1).count() < 12 {
+            if w.t % w.often(26) == 1 && w.of(1).count() < w.more(12) {
                 let p = dir(w.rnd() * TAU) * (w.rnd() * 3.0);
                 let c = [VIOLET, GREEN, BLUE][w.pick(3)];
                 w.add(body(1, Shape::Cone, p.at(0.4), v(0.5, 0.7, 0.5), c));
@@ -341,7 +345,7 @@ pub const ALL: [Mini; 21] = [
             }
         },
         tick: |w| {
-            if w.t % (16 - w.t / 150).max(8) == 0 {
+            if w.t % w.often((16 - w.t / 150).max(8)) == 0 {
                 let n = w.pick(12) as i32;
                 let p = w.of(2).find(|t| t.n == n).map_or(O, |t| t.p);
                 if !w.of(1).any(|t| (t.p - p).flat().len() < 0.5) {
@@ -381,24 +385,26 @@ pub const ALL: [Mini; 21] = [
         id: "eggs", name: "Only your colour", about: "Catch what is yours", how: "Balls of your colour count 1, all others cost 1. White ones count 2.", goal: Most, secs: 45,
         start: |w| field(w, 7.0, 5.0, 5),
         tick: |w| {
-            if w.t % 5 == 0 {
+            if w.t % w.often(5) == 0 {
                 let p = v(w.both(6.4), 10.0, w.both(4.4));
-                let o = w.pick(w.n() + 1);
-                let c = if o == w.n() { WHITE } else { SEATS[o] };
+                // Among more than six, those of one colour in all its shades share their balls.
+                let n = w.n().min(6);
+                let o = w.pick(n + 1);
+                let c = if o == n { WHITE } else { SEATS[o] };
                 w.add(ball(1, p, 0.36, c).o(o).v(v(0.0, -5.0 - w.secs() * 0.05, 0.0)));
             }
             w.walk();
-            let n = w.n();
+            let n = w.n().min(6);
             for (i, t) in take(w, 1, 0.8) {
-                w.score(i, if t.o == n { 2 } else if t.o == i { 1 } else { -1 });
+                w.score(i, if t.o == n { 2 } else if t.o == i % 6 { 1 } else { -1 });
             }
             w.things.iter_mut().for_each(|t| t.gone |= t.p.y < 0.2);
         },
         bot: |w, i| {
-            let (n, k) = (w.n(), w.h[i].skill);
+            let (n, k) = (w.n().min(6), w.h[i].skill);
             let p = w.h[i].p;
-            let to = best(w, i, 1, |t| if (t.o == i || t.o == n) && t.p.y < 3.0 + 6.0 * k && t.p.y > 0.8 { 1.0 } else { 0.0 });
-            let bad = w.of(1).filter(|t| t.o != i && t.o != n && t.p.y < 2.5).fold(O, |s, t| { let q = (p - t.p).flat(); s + if q.len() < 1.1 { q.unit() * k * 1.6 } else { O } });
+            let to = best(w, i, 1, |t| if (t.o == i % 6 || t.o == n) && t.p.y < 3.0 + 6.0 * k && t.p.y > 0.8 { 1.0 } else { 0.0 });
+            let bad = w.of(1).filter(|t| t.o != i % 6 && t.o != n && t.p.y < 2.5).fold(O, |s, t| { let q = (p - t.p).flat(); s + if q.len() < 1.1 { q.unit() * k * 1.6 } else { O } });
             ((to.map_or(O, |q| w.to(i, q)) + bad).unit(), false)
         },
     },
@@ -407,7 +413,7 @@ pub const ALL: [Mini; 21] = [
         start: |w| {
             w.tiles(11, 8, 1.25, 0);
             (w.theme, w.fence, w.push) = (4, Some((6.7, 4.8)), false);
-            w.q = vec![w.pick(88) as i32, w.pick(88) as i32];
+            w.q = (0..w.more(2)).map(|_| w.pick(88) as i32).collect();
         },
         tick: |w| {
             w.walk();
@@ -457,7 +463,8 @@ pub const ALL: [Mini; 21] = [
             w.view(v(0.0, 0.0, 0.3), v(8.6, 0.8, 5.6), 0.95);
             for i in 0..w.n() {
                 let s = if i % 2 == 0 { -1.0 } else { 1.0 };
-                w.h[i].p = v(s * (3.0 + (i / 2) as f32 * 1.5), 0.0, (i / 2) as f32 * 2.4 - 1.4);
+                let k = i / 2;
+                w.h[i].p = if w.n() <= 6 { v(s * (3.0 + k as f32 * 1.5), 0.0, k as f32 * 2.4 - 1.4) } else { v(s * (2.0 + (k / 5) as f32 * 1.4), 0.0, (k % 5) as f32 * 1.9 - 3.8) };
                 w.h[i].tag = if i % 2 == 0 { "►" } else { "◄" }.into();
             }
             w.add(ball(1, v(0.0, 0.45, 0.0), 0.45, WHITE));
@@ -519,7 +526,7 @@ pub const ALL: [Mini; 21] = [
             w.view(v(0.0, 1.4, 0.2), v(7.2, 1.8, 5.0), 0.7);
         },
         tick: |w| {
-            if w.t % 14 == 0 && w.of(1).count() < 14 {
+            if w.t % w.often(14) == 0 && w.of(1).count() < w.more(14) {
                 let n = 1 + w.pick(3) as i32;
                 let p = v(w.both(6.2), 6.0, w.both(4.2));
                 let d = dir(w.rnd() * TAU) * 1.1;
@@ -551,12 +558,12 @@ pub const ALL: [Mini; 21] = [
         start: |w| {
             (w.floor, w.look, w.push, w.theme) = (Floor::None, Body::Sight, false, 7);
             w.view(v(0.0, 4.0, 0.0), v(8.0, 4.6, 0.5), 0.12);
-            w.row(0.0, 2.0);
+            w.squeeze(0.0, 2.0, 7.0);
             w.h.iter_mut().for_each(|h| h.p.y = 4.0);
             w.add(cube(5, v(0.0, 4.0, -1.0), v(18.0, 10.0, 0.4), WOOD));
         },
         tick: |w| {
-            if w.t % 13 == 0 {
+            if w.t % w.often(13) == 0 {
                 let row = w.pick(4) as f32;
                 let s = if w.chance(0.5) { 1.0 } else { -1.0 };
                 let (n, r, c) = match w.pick(10) { 0..=4 => (1, 0.62, BLUE), 5..=7 => (3, 0.4, GOLD), _ => (-2, 0.6, RED) };
@@ -597,7 +604,7 @@ pub const ALL: [Mini; 21] = [
             w.view(O, v(8.4, 0.5, 6.0), 1.2);
         },
         tick: |w| {
-            if w.of(1).count() < 7 && w.t % 12 == 0 {
+            if w.of(1).count() < w.more(7).min(16) && w.t % w.often(12) == 0 {
                 let d = dir(w.rnd() * TAU);
                 let to = v(w.both(4.0), 0.0, w.both(3.0));
                 let p = v(d.x * 10.0, 0.0, d.z * 8.0);
@@ -662,7 +669,9 @@ pub const ALL: [Mini; 21] = [
     Mini {
         id: "cars", name: "Bumper cars", about: "Hit, do not get hit", how: "Drive into others at full speed: the faster one gets the points. Button: turbo.", goal: Most, secs: 50,
         start: |w| {
-            field(w, 7.5, 5.5, 6);
+            let k = w.big();
+            field(w, 7.5 * k, 5.5 * k, 6);
+            w.view(v(0.0, 0.0, 0.4), v(7.4 * k, 1.0, 6.2 * k), 0.9);
             (w.look, w.speed, w.grip, w.r, w.bounce) = (Body::Car, 7.0, 0.055, 0.75, 1.0);
         },
         tick: |w| {
@@ -771,10 +780,10 @@ pub const ALL: [Mini; 21] = [
         id: "frogs", name: "Hungry frogs", about: "Tongues out for flies", how: "Aim with the stick, button: tongue. Golden flies count 3.", goal: Most, secs: 45,
         start: |w| {
             (w.floor, w.push, w.theme) = (Floor::Disc(7.2), false, 0);
-            w.ring(6.3);
+            w.circle(6.3);
         },
         tick: |w| {
-            if w.of(1).count() < 9 && w.t % 8 == 0 {
+            if w.of(1).count() < w.more(9) && w.t % w.often(8) == 0 {
                 let gold = w.chance(0.2);
                 let d = dir(w.rnd() * TAU);
                 w.add(ball(1, d * 2.0 + v(0.0, 0.8, 0.0), if gold { 0.24 } else { 0.2 }, if gold { GOLD } else { COAL }).n(if gold { 3 } else { 1 }).v(d));
@@ -834,7 +843,14 @@ pub const ALL: [Mini; 21] = [
                     w.add(ball(1, m.at(0.35), if gold { 0.24 } else { 0.13 }, if gold { RED } else { GOLD }).n(if gold { 5 } else { 1 }));
                 }
             }
-            for (i, c) in [16, 148, 28, 136, 22, 142].into_iter().enumerate().take(w.n()) {
+            let mut starts = vec![16, 148, 28, 136, 22, 142];
+            if w.n() > 6 {
+                // These are free in every maze; the ghosts begin next to the middle one.
+                starts = (0..w.grid.len()).filter(|c| c % 15 % 2 == 1 && c / 15 % 2 == 1 && !(80..86).contains(c)).collect();
+                w.rng.shuffle(&mut starts);
+            }
+            for i in 0..w.n() {
+                let c = starts[i % starts.len()];
                 w.grid[c] = 0;
                 w.h[i].p = w.mid(c);
             }
@@ -853,7 +869,7 @@ pub const ALL: [Mini; 21] = [
                 w.s[0] += 1.0;
             }
             // Eaten dots come back, a few at a time.
-            if w.t % 8 == 0 && w.of(1).count() < 40 {
+            if w.t % w.often(8) == 0 && w.of(1).count() < 40 {
                 let ok: Vec<usize> = (0..w.grid.len()).filter(|c| w.grid[*c] == 0).collect();
                 let k = w.pick(ok.len());
                 let m = w.mid(ok[k]);
@@ -906,7 +922,7 @@ pub const ALL: [Mini; 21] = [
             w.view(v(0.0, 0.0, 0.3), v(7.8, 0.8, 7.4), 0.95);
         },
         tick: |w| {
-            if w.of(1).count() < 9 && w.t % 14 == 0 {
+            if w.of(1).count() < w.more(9) && w.t % w.often(14) == 0 {
                 let p = dir(w.rnd() * TAU) * (1.0 + w.rnd() * 3.5);
                 w.add(ball(1, p.at(0.28), 0.28, GOLD));
             }
@@ -998,7 +1014,12 @@ pub const ALL: [Mini; 21] = [
     },
     Mini {
         id: "tails", name: "Steal the tail", about: "Watch your back", how: "Touch others from behind to pull their tail. Button: a dash.", goal: Most, secs: 45,
-        start: |w| field(w, 6.8, 5.2, 0),
+        start: |w| {
+            let k = w.big();
+            field(w, 6.8 * k, 5.2 * k, 0);
+            w.view(v(0.0, 0.0, 0.4), v(7.4 * k, 1.0, 6.2 * k), 0.9);
+            w.ring(4.3 * k);
+        },
         tick: |w| {
             w.dash(6.0);
             w.push = false;
@@ -1032,7 +1053,7 @@ pub const ALL: [Mini; 21] = [
         id: "road", name: "Cross the road", about: "There and back, again and again", how: "Every crossing counts 1. Cars throw you back.", goal: Most, secs: 55,
         start: |w| {
             (w.floor, w.fence, w.theme, w.push, w.speed) = (Floor::Rect(8.0, 6.0), Some((7.5, 5.8)), 6, false, 4.2);
-            w.row(5.4, 2.0);
+            w.squeeze(5.4, 2.0, 7.0);
             (0..5).for_each(|k| w.add(cube(5, v(0.0, 0.02, k as f32 * 2.0 - 4.0), v(20.0, 0.05, 1.8), ROAD)));
             w.view(v(0.0, 0.0, 0.2), v(8.0, 0.8, 6.0), 0.95);
             w.s = [1.0, 14.0, 5.0, 22.0, 9.0, 0.0, 0.0, 0.0];

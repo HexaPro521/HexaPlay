@@ -4,6 +4,7 @@
 use super::math::*;
 use super::render::Shape;
 use crate::rng::Rng;
+use crate::theme::MOST;
 use eframe::egui::Color32;
 use std::collections::VecDeque;
 
@@ -200,10 +201,14 @@ fn flat(_: i32) -> f32 {
 }
 
 impl W {
-    pub fn new(mini: &'static Mini, people: usize, seed: u64) -> W {
+    /// Robots, if nobody says how many: they fill up to four, and make teams even.
+    pub fn robots(people: usize) -> usize {
+        match people { 0..=4 => 4 - people, _ => 6usize.saturating_sub(people) }
+    }
+    pub fn new(mini: &'static Mini, people: usize, robots: usize, seed: u64) -> W {
         let mut rng = Rng::new(seed);
-        // Robots fill up to four, and make teams even.
-        let n = match people { 0..=4 => 4, _ => 6 };
+        // Nobody can win alone.
+        let n = (people + robots).clamp(2, MOST);
         let h = (0..n)
             .map(|i| Hero {
                 p: O, v: O, face: v(0.0, 0.0, 1.0), home: O, on: true, out: None, fin: None, score: 0, bot: i >= people,
@@ -218,6 +223,7 @@ impl W {
         };
         w.ring(4.5);
         (mini.start)(&mut w);
+        w.settle();
         // Nobody begins inside a wall.
         for i in 0..w.n() {
             if let (Floor::Tiles(_), Some(c)) = (w.floor, w.cell(w.h[i].p)) && w.grid[c] > 0 && (w.tall)(w.grid[c]) > w.h[i].p.y + 0.3 {
@@ -258,11 +264,99 @@ impl W {
     pub fn view(&mut self, c: V3, half: V3, pitch: f32) {
         self.cam = super::render::Cam { c, half, pitch };
     }
+    /// Everybody in a circle, with smaller ones inside if there are too many for one.
     pub fn ring(&mut self, r: f32) {
+        let gap = self.r * 2.3;
+        let room = |r: f32| ((r * TAU / gap) as usize).max(1);
+        let mut left = self.n();
+        let mut rings = vec![];
+        let mut at = r;
+        while left > 0 && at > gap * 0.5 {
+            let k = room(at).min(left);
+            rings.push((at, k));
+            left -= k;
+            at -= gap;
+        }
+        rings[0].1 += left;
+        let mut i = 0;
+        for (r, n) in rings {
+            for k in 0..n {
+                self.h[i].p = dir((k as f32 + 0.5) / n as f32 * TAU) * r;
+                self.h[i].face = -self.h[i].p.unit();
+                i += 1;
+            }
+        }
+    }
+    /// One circle, however many there are.
+    pub fn circle(&mut self, r: f32) {
         let n = self.n() as f32;
         for (i, h) in self.h.iter_mut().enumerate() {
             h.p = dir((i as f32 + 0.5) / n * TAU) * r;
             h.face = -h.p.unit();
+        }
+    }
+    /// A row that stays between -half and half: if it gets too long, there are more rows behind it.
+    pub fn crowd(&mut self, z: f32, gap: f32, half: f32, deep: f32) {
+        let n = self.n();
+        if (n - 1) as f32 * gap <= half * 2.0 {
+            return self.row(z, gap);
+        }
+        let gap = gap.min(0.95);
+        let per = (half * 2.0 / gap) as usize + 1;
+        for i in 0..n {
+            let (k, row) = (i % per, i / per);
+            let m = per.min(n - row * per);
+            self.h[i].p = v((k as f32 - (m as f32 - 1.0) / 2.0) * gap, 0.0, z + row as f32 * deep);
+        }
+    }
+    /// A row that gets closer together instead, for those who do not push each other.
+    pub fn squeeze(&mut self, z: f32, gap: f32, half: f32) {
+        self.row(z, gap.min(half * 2.0 / (self.n() - 1) as f32));
+    }
+    /// How much of a row can be seen. Beyond that the picture goes along with the own hero.
+    pub fn wide(&mut self, gap: f32) -> f32 {
+        if self.n() > 8 {
+            self.follow.x = 1.0;
+        }
+        self.n().min(8) as f32 * gap / 2.0
+    }
+    /// Things for six come more often if there are more: steps between them.
+    pub fn often(&self, steps: i32) -> i32 {
+        (steps * 6 / self.n().max(6) as i32).max(2)
+    }
+    /// And there are more of them.
+    pub fn more(&self, k: usize) -> usize {
+        k * self.n().max(6) / 6
+    }
+    /// How much larger a field has to be for so many.
+    pub fn big(&self) -> f32 {
+        (self.n() as f32 / 10.0).sqrt().max(1.0)
+    }
+    /// Pushes apart who stands in somebody else at the start.
+    fn settle(&mut self) {
+        if !self.push || self.n() <= 6 {
+            return;
+        }
+        for _ in 0..80 {
+            for i in 0..self.n() {
+                for j in i + 1..self.n() {
+                    let d = (self.h[j].p - self.h[i].p).flat();
+                    let gap = self.r * 2.02 - d.len();
+                    if gap > 0.0 && (self.h[i].p.y - self.h[j].p.y).abs() < 0.5 {
+                        let n = if d.len() < 1e-3 { dir(i as f32) } else { d.unit() };
+                        self.h[i].p -= n * (gap / 2.0);
+                        self.h[j].p += n * (gap / 2.0);
+                    }
+                }
+                let p = self.h[i].p;
+                let edge = self.r + 0.1;
+                self.h[i].p = match (self.fence, self.floor) {
+                    (Some((x, z)), _) => v(p.x.clamp(-x, x), p.y, p.z.clamp(-z, z)),
+                    (_, Floor::Rect(x, z)) => v(p.x.clamp(edge - x, x - edge), p.y, p.z.clamp(edge - z, z - edge)),
+                    (_, Floor::Disc(r)) if p.flat().len() > r - edge => p.flat().unit().at(0.0) * (r - edge) + v(0.0, p.y, 0.0),
+                    _ => p,
+                };
+            }
         }
     }
     pub fn row(&mut self, z: f32, gap: f32) {

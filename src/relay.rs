@@ -21,10 +21,10 @@ pub const CALL: &[u8] = b"HEXAPLAY?";
 pub const ANSWER: &[u8] = b"HEXAPLAY!";
 
 const ROOMS: usize = 500;
-const PEOPLE: usize = 12;
+const PEOPLE: usize = 40;
 const CONNECTIONS: usize = 400;
 /// The longest game that is kept, in steps, and the longest step.
-const STEPS: usize = 200_000;
+const STEPS: usize = 600_000;
 const STEP: usize = 600;
 /// Messages a second, on average, before the rest is left out.
 const RATE: f64 = 60.0;
@@ -190,7 +190,7 @@ impl Hub {
                 r.members.iter_mut().filter(|m| m.id == id).for_each(|m| m.play = on);
                 self.tell(&code);
             }
-            "start" if r.leader == id && text.len() < 4 * STEP => {
+            "start" if r.leader == id && text.len() < 8 * STEP => {
                 r.round += 1;
                 r.log.clear();
                 r.start = Some(v["v"].clone());
@@ -399,7 +399,7 @@ fn greet(mut c: TcpStream, port: u16, tx: &Sender<Socket>) {
     };
     let text = String::from_utf8_lossy(&b[..head]).to_string();
     if text.to_ascii_lowercase().contains("upgrade: websocket") {
-        let set = WebSocketConfig::default().max_message_size(Some(16 << 10)).max_frame_size(Some(16 << 10)).max_write_buffer_size(4 << 20);
+        let set = WebSocketConfig::default().max_message_size(Some(16 << 10)).max_frame_size(Some(16 << 10)).max_write_buffer_size(16 << 20);
         if let Ok(ws) = tungstenite::accept_with_config(c, Some(set)) {
             let _ = tx.send(ws);
         }
@@ -482,6 +482,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_full_room() {
+        let mut h = Hub::default();
+        say(&mut h, 1, json!({"t": "make", "name": "P1", "key": "1"}));
+        let code = got(&mut h, 1).pop().unwrap()["code"].clone();
+        for i in 2..=PEOPLE as u64 {
+            say(&mut h, i, json!({"t": "join", "name": format!("P{i}"), "key": i.to_string(), "code": code}));
+        }
+        assert_eq!(got(&mut h, 1).pop().unwrap()["members"].as_array().unwrap().len(), PEOPLE);
+        say(&mut h, 99, json!({"t": "join", "name": "Late", "key": "z", "code": code}));
+        assert_eq!(got(&mut h, 99)[0]["t"], "no");
+        // Who starts a game for 32 says a lot at once, and all get it.
+        let names: Vec<String> = (0..32).map(|i| format!("{i:->24}")).collect();
+        say(&mut h, 1, json!({"t": "start", "v": {"game": "x", "names": names, "seats": (1..33).collect::<Vec<_>>(), "robots": 0}}));
+        assert!((1..=PEOPLE as u64).all(|i| got(&mut h, i).iter().any(|m| m["t"] == "start")));
+    }
     #[test]
     fn hands_out_the_website_and_can_be_found() {
         let r = Relay::start(0).unwrap();

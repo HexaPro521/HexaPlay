@@ -64,12 +64,18 @@ fn shots(w: &mut W, k: i32) -> Vec<(usize, usize, V3)> {
 pub const ALL: [Mini; 23] = [
     Mini {
         id: "bumpers", name: "Bumper balls", about: "Bump the others off", how: "Roll into the others and push them off the edge.", goal: Last, secs: 75,
-        start: |w| (w.look, w.r, w.grip, w.speed, w.bounce, w.theme) = (Body::OnBall, 0.8, 0.04, 8.0, 1.1, 4),
+        start: |w| {
+            (w.look, w.r, w.grip, w.speed, w.bounce, w.theme) = (Body::OnBall, 0.8, 0.04, 8.0, 1.1, 4);
+            let k = w.big();
+            w.floor = Floor::Disc(7.0 * k);
+            w.view(v(0.0, 0.0, 0.4), v(7.4 * k, 1.0, 7.0 * k), 0.9);
+            w.ring(4.5 * k);
+        },
         tick: |w| {
-            w.floor = Floor::Disc(7.0 - w.secs() * 0.07);
+            w.floor = Floor::Disc((7.0 - w.secs() * 0.07) * w.big());
             w.walk();
         },
-        bot: |w, i| (w.charge(i, 6.0), false),
+        bot: |w, i| (w.charge(i, 6.0 * w.big()), false),
     },
     Mini {
         id: "sumo", name: "Ice sumo", about: "Slippery, and it melts", how: "Button: a dash forwards. Push the others into the water.", goal: Last, secs: 75,
@@ -89,8 +95,22 @@ pub const ALL: [Mini; 23] = [
     Mini {
         id: "tiles", name: "Falling floor", about: "Do not stand still", how: "Tiles you step on fall. Button: jump.", goal: Last, secs: 70,
         start: |w| {
-            w.tiles(10, 10, 1.4, 1);
             (w.jump, w.theme) = (7.0, 3);
+            if w.n() <= 6 {
+                return w.tiles(10, 10, 1.4, 1);
+            }
+            // As many tiles for each as six have.
+            let k = (w.n() as f32 / 6.0).sqrt() * 0.9;
+            let side = (10.0 * k) as usize;
+            w.tiles(side, side, 1.4, 1);
+            w.view(v(0.0, 0.0, 0.4), v(9.0, 1.0, 7.5), 0.95);
+            w.follow = v(1.0, 0.0, 1.0);
+            // All over the place.
+            let mut starts: Vec<usize> = (0..side * side).filter(|c| c % side % 2 == 1 && c / side % 2 == 1).collect();
+            w.rng.shuffle(&mut starts);
+            for i in 0..w.n() {
+                w.h[i].p = w.mid(starts[i % starts.len()]);
+            }
         },
         tick: |w| {
             for i in w.live() {
@@ -224,7 +244,9 @@ pub const ALL: [Mini; 23] = [
     Mini {
         id: "rope", name: "Jump rope", about: "All together over the rope", how: "Button: jump. The rope changes its speed.", goal: Last, secs: 80,
         start: |w| {
-            w.row(0.0, 1.4);
+            w.crowd(0.0, 1.4, 4.2, 0.6);
+            let back = w.h.iter().map(|h| h.p.z).fold(0.0, f32::max) / 2.0;
+            w.h.iter_mut().for_each(|h| h.p.z -= back);
             (w.jump, w.floor, w.push, w.theme, w.gravity) = (6.6, Floor::Rect(6.5, 2.0), false, 0, 22.0);
             w.view(v(0.0, 1.6, 0.0), v(6.8, 2.2, 1.5), 0.35);
             w.s[1] = 3.2;
@@ -269,7 +291,7 @@ pub const ALL: [Mini; 23] = [
         id: "meteors", name: "Meteor shower", about: "Look where the shadows are", how: "Stay out of the red circles. More and more fall.", goal: Last, secs: 70,
         start: |w| (w.floor, w.theme, w.fence) = (Floor::Rect(6.5, 6.0), 2, Some((6.3, 5.8))),
         tick: |w| {
-            if w.t % (14 - w.t / 110).max(3) == 0 {
+            if w.t % w.often((14 - w.t / 110).max(3)) == 0 {
                 let l = w.live();
                 let k = w.pick(l.len());
                 let near = w.chance(0.35);
@@ -353,10 +375,13 @@ pub const ALL: [Mini; 23] = [
                 let have = w.s[0] as usize;
                 w.out(have);
                 w.burst(w.h[have].p, ORANGE);
+                // Among many, it takes those next to it along, and the next one burns faster.
+                let near: Vec<usize> = w.live().into_iter().filter(|i| w.n() > 6 && (w.h[*i].p - w.h[have].p).len() < 1.6).collect();
+                near.into_iter().take(w.live().len().saturating_sub(1).min(3)).for_each(|i| w.out(i));
                 let l = w.live();
                 let k = w.pick(l.len());
                 w.s[0] = l.get(k).map_or(0.0, |i| *i as f32);
-                w.s[1] = 170.0 + w.rnd() * 60.0;
+                w.s[1] = (170.0 + w.rnd() * 60.0) * (6.0 / l.len().max(1) as f32).clamp(0.45, 1.0);
                 w.stun(w.s[0] as usize, 12);
             }
             let (p, hot) = (w.h[w.s[0] as usize].p, w.s[1] < 75.0 && w.t / 4 % 2 == 0);
@@ -377,7 +402,7 @@ pub const ALL: [Mini; 23] = [
     Mini {
         id: "walls", name: "Hole in the wall", about: "Fit through the gap", how: "Run to the gap in the wall. Button: jump over low walls.", goal: Last, secs: 80,
         start: |w| {
-            w.row(1.0, 1.3);
+            w.crowd(1.0, 1.3, 5.2, 0.95);
             (w.floor, w.jump, w.theme, w.speed) = (Floor::Rect(6.0, 3.2), 7.4, 5, 5.8);
             w.view(v(0.0, 1.0, -2.0), v(6.6, 1.5, 5.6), 0.7);
             w.s[0] = 20.0;
@@ -392,7 +417,7 @@ pub const ALL: [Mini; 23] = [
                 if w.s[1] > 2.0 && w.chance(0.3) {
                     w.add(cube(1, v(0.0, 0.35, -12.0), v(12.0, 0.7, 0.5), GOLD).v(v(0.0, 0.0, s)).a(99.0));
                 } else {
-                    let (x, gap) = (w.both(4.6), (1.45 - w.secs() * 0.013).max(0.8));
+                    let (x, gap) = (w.both(4.6), (1.45 - w.secs() * 0.013).max(0.8) * w.big().sqrt());
                     for (a, b) in [(-6.0, x - gap), (x + gap, 6.0)] {
                         if b > a {
                             w.add(cube(1, v((a + b) / 2.0, 1.2, -12.0), v(b - a, 2.4, 0.5), c).v(v(0.0, 0.0, s)).a(x));
@@ -433,7 +458,7 @@ pub const ALL: [Mini; 23] = [
             w.view(v(0.0, 0.0, 0.3), v(6.8, 1.8, 6.4), 0.75);
         },
         tick: |w| {
-            if w.t % (150 - w.t / 20).max(60) == 0 {
+            if w.t % w.often((150 - w.t / 20).max(60)) == 0 {
                 let d = dir(w.rnd() * TAU) * 3.5;
                 w.add(ball(1, d.at(10.0), 0.8, STONE).g(20.0).a(5.0));
             }
@@ -526,6 +551,9 @@ pub const ALL: [Mini; 23] = [
         start: |w| {
             (w.floor, w.theme, w.fence) = (Floor::Disc(7.0), 4, None);
             w.add(body(1, Shape::Cube, v(0.0, 0.6, 0.0), v(1.2, 1.2, 1.9), WOOD));
+            if w.n() > 12 {
+                w.add(body(1, Shape::Cube, v(0.0, 0.6, 2.5), v(1.2, 1.2, 1.9), STONE));
+            }
         },
         tick: |w| {
             if w.t == 24 * HZ {
@@ -599,8 +627,9 @@ pub const ALL: [Mini; 23] = [
             if w.s[0] <= 0.0 && w.s[1] == 0.0 {
                 w.s[1] = 1.0;
                 w.text = "SIT!".into();
-                for _ in 1..w.live().len() {
-                    let p = v(w.both(5.0), 7.0, w.both(4.0));
+                let live = w.live().len();
+                for _ in 0..if live > 7 { live * 2 / 3 } else { live - 1 } {
+                    let p = v(w.both(5.5), 7.0, w.both(4.5));
                     w.add(cube(1, p, v(0.9, 0.5, 0.9), GOLD).v(v(0.0, -14.0, 0.0)));
                 }
             }
@@ -622,7 +651,8 @@ pub const ALL: [Mini; 23] = [
                     }
                 }
                 if w.things.iter().all(|t| t.o != 99) {
-                    if let Some(i) = w.live().into_iter().find(|i| w.h[*i].k == 0) {
+                    let late: Vec<usize> = w.live().into_iter().filter(|i| w.h[*i].k == 0).collect();
+                    for i in late {
                         w.out(i);
                     }
                     w.s[1] = 0.0;
@@ -737,7 +767,7 @@ pub const ALL: [Mini; 23] = [
     Mini {
         id: "log", name: "Rolling log", about: "Keep your balance on it", how: "Up and down: walk against the turning of the log.", goal: Last, secs: 75,
         start: |w| {
-            w.row(0.0, 1.7);
+            w.squeeze(0.0, 1.7, 5.2);
             (w.floor, w.push, w.theme) = (Floor::None, false, 0);
             w.view(v(0.0, 0.3, 0.0), v(6.0, 2.4, 2.4), 0.55);
             w.h.iter_mut().for_each(|h| h.p.y = 1.5);
@@ -864,14 +894,23 @@ pub const ALL: [Mini; 23] = [
     Mini {
         id: "bombers", name: "Bomb maze", about: "Blow up the crates and the others", how: "Button: put down a bomb, then get around a corner. In a draw, more crates win.", goal: Last, secs: 110,
         start: |w| {
-            w.tiles(11, 9, 1.25, 1);
+            // More starts need a larger maze: every fourth tile, both ways.
+            let (cols, rows) = match w.n() { 0..=6 => (0, 0), 7..=12 => (4, 3), 13..=20 => (5, 4), 21..=30 => (6, 5), _ => (7, 5) };
+            if cols == 0 { w.tiles(11, 9, 1.25, 1) } else { w.tiles(cols * 4 - 3, rows * 4 - 3, 1.25, 1) }
             w.tall = |g| g as f32 * 0.5;
             (w.theme, w.push, w.r, w.speed) = (7, false, 0.42, 4.4);
-            for c in 0..99 {
-                let (x, z) = (c % 11, c / 11);
+            for c in 0..w.grid.len() {
+                let (x, z) = (c % w.gw, c / w.gw);
                 w.grid[c] = if x % 2 == 1 && z % 2 == 1 { 2 } else { w.chance(0.6) as i32 };
             }
-            for (i, c) in [0, 98, 10, 88, 5, 93].into_iter().enumerate().take(w.n()) {
+            let mut starts = vec![0, 98, 10, 88, 5, 93];
+            if cols > 0 {
+                starts = (0..cols * rows).map(|k| k % cols * 4 + k / cols * 4 * w.gw).collect();
+                w.rng.shuffle(&mut starts);
+                w.view(v(0.0, 0.0, 0.3), v(8.4, 0.8, 6.6), 1.0);
+                w.follow = v(1.0, 0.0, 1.0);
+            }
+            for (i, c) in starts.into_iter().enumerate().take(w.n()) {
                 w.h[i].p = w.mid(c);
                 w.h[i].k = 2;
                 w.grid[c] = 0;
@@ -881,8 +920,8 @@ pub const ALL: [Mini; 23] = [
         tick: |w| {
             w.walk();
             // Later, bombs also fall from the sky.
-            if w.t > 40 * HZ && w.t % (40 - w.t / 100).max(6) == 0 {
-                let ok: Vec<usize> = (0..99).filter(|c| w.grid[*c] == 0).collect();
+            if w.t > 40 * HZ && w.t % w.often((40 - w.t / 100).max(6)) == 0 {
+                let ok: Vec<usize> = (0..w.grid.len()).filter(|c| w.grid[*c] == 0).collect();
                 let k = w.pick(ok.len());
                 let m = w.mid(ok[k]);
                 w.add(ball(1, m.at(0.45), 0.42, RED).n(2));
@@ -1016,25 +1055,27 @@ pub const ALL: [Mini; 23] = [
             (w.floor, w.theme, w.push) = (Floor::Disc(7.0), 5, false);
             for i in 0..w.n() {
                 // Four play on the slanted sides, so that everybody has the same way.
-                let side = [1, 4, 2, 5, 0, 3][i];
+                let side = [1, 4, 2, 5, 0, 3][i % 6];
                 w.h[i].k = side;
                 w.h[i].score = 0;
-                w.h[i].b = 3.0;
+                // Several share a side. Then a goal costs the one who is nearest to it.
+                w.h[i].b = match w.n() { 0..=6 => 3.0, 7..=16 => 2.0, _ => 1.0 };
+                w.h[i].a = [0.0, 1.3, -1.3, 2.1, -2.1, 0.6][i / 6];
                 let n = dir((side as f32 + 0.5) * TAU / 6.0);
-                (w.h[i].p, w.h[i].face) = (n * 5.3, -n);
+                (w.h[i].p, w.h[i].face) = (n * 5.3 + n.side() * w.h[i].a, -n);
             }
             w.s[0] = 1.0;
         },
         tick: |w| {
-            let want = 1 + (w.t / (14 * HZ)).min(3) as usize;
-            if w.of(1).count() < want && w.t % 25 == 0 {
+            let want = w.more(1 + (w.t / (14 * HZ)).min(3) as usize);
+            if w.of(1).count() < want && w.t % w.often(25) == 0 {
                 let d = dir(w.rnd() * TAU);
                 w.add(ball(1, v(0.0, 0.4, 0.0), 0.4, WHITE).v(d * (5.0 + w.secs() * 0.05)));
             }
-            let mut sides = [99; 6];
+            let mut sides: [Vec<usize>; 6] = Default::default();
             for i in w.live() {
                 let n = dir((w.h[i].k as f32 + 0.5) * TAU / 6.0);
-                sides[w.h[i].k as usize] = i;
+                sides[w.h[i].k as usize].push(i);
                 let along = n.side();
                 w.h[i].a = (w.h[i].a + along.dot(w.h[i].i.d) * 7.0 * DT).clamp(-2.2, 2.2);
                 let h = &mut w.h[i];
@@ -1049,7 +1090,8 @@ pub const ALL: [Mini; 23] = [
                     if t.v.dot(m) <= 0.0 {
                         continue;
                     }
-                    let i = sides[k];
+                    let at = t.p.dot(m.side());
+                    let i = sides[k].iter().copied().filter(|i| w.playing(*i)).min_by(|a, b| (w.h[*a].a - at).abs().total_cmp(&(w.h[*b].a - at).abs())).unwrap_or(99);
                     let flip = |t: &mut super::world::Thing| t.v -= m * (2.0 * t.v.dot(m));
                     if i == 99 {
                         if far > 5.6 {
@@ -1089,11 +1131,16 @@ pub const ALL: [Mini; 23] = [
             w.tiles(2, 2, 5.6, 0);
             w.theme = 5;
             w.grid = vec![10, 11, 12, 13];
+            // A crowd would push those who are safe over the edge.
+            w.push = w.n() <= 6;
             w.h.iter_mut().for_each(|h| h.k = 3);
         },
         tick: |w| {
             let long = 120;
             let t = w.t % long;
+            if t == 0 && !w.q.is_empty() {
+                w.grid = std::mem::take(&mut w.q);
+            }
             if t < 80 {
                 w.text = format!("{}", 1 + (80 - t) / HZ);
             } else if t == 80 {
@@ -1114,8 +1161,6 @@ pub const ALL: [Mini; 23] = [
                         down += 1;
                     }
                 }
-            } else if t == 0 && !w.q.is_empty() {
-                w.grid = std::mem::take(&mut w.q);
             }
             if t > 80 {
                 w.h.iter_mut().for_each(|h| h.i.d = O);

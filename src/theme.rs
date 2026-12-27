@@ -22,7 +22,31 @@ pub fn count(n: usize, dark: bool) -> Color32 {
     hex((if dark { DARK } else { LIGHT })[(n - 1).min(7)])
 }
 /// One colour for each player.
-pub const SEATS: [Color32; 6] = [hex(0x4CC9F0), hex(0xF15BB5), hex(0xF9C74F), hex(0x80D36B), hex(0xF8814B), hex(0x9B8CFF)];
+pub const SEATS: [Color32; MOST] = seats();
+/// Players and robots in one game, at the most.
+pub const MOST: usize = 32;
+/// Six colours, then lighter and darker ones of the same.
+const fn seats() -> [Color32; MOST] {
+    const BASE: [u32; 6] = [0x4CC9F0, 0xF15BB5, 0xF9C74F, 0x80D36B, 0xF8814B, 0x9B8CFF];
+    // Per cent towards white, or towards black.
+    const SHADE: [i32; 6] = [0, -38, 50, -60, 74, -20];
+    let mut all = [Color32::BLACK; MOST];
+    let mut i = 0;
+    while i < MOST {
+        let (c, k) = (BASE[i % 6], SHADE[i / 6]);
+        let to = if k > 0 { 255 } else { 0 };
+        let mut n = 0;
+        let mut at = 0;
+        while at < 24 {
+            let x = ((c >> at) & 255) as i32;
+            n |= ((x + (to - x) * k.abs() / 100) as u32) << at;
+            at += 8;
+        }
+        all[i] = hex(n);
+        i += 1;
+    }
+    all
+}
 /// Rows that came from another player.
 pub const SENT: Color32 = hex(0x8A8A94);
 /// The seven falling blocks.

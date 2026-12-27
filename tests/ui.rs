@@ -86,7 +86,10 @@ fn four_in_a_row_to_the_end_and_again() {
         let a_moves = (n % 2 == 0) == a_first;
         let col = if n % 2 == 0 { "Column 2" } else { "Column 5" };
         click(if a_moves { &mut a } else { &mut b }, col);
-        until(&mut [&mut a, &mut b], "the disc", |x| x.iter().all(|h| sees(h, "Four in a row. ")) || sees(x[if a_moves { 1 } else { 0 }], "Your turn"));
+        until(&mut [&mut a, &mut b], "the disc", |x| x.iter().all(|h| sees(h, "Four in a row. ")) || {
+            let (moved, next) = if a_moves { (0, 1) } else { (1, 0) };
+            sees(x[next], "Your turn") && !sees(x[moved], "Your turn")
+        });
     }
     assert!(sees(if a_first { &a } else { &b }, "You win!"));
     assert!(sees(if a_first { &b } else { &a }, " wins!"));
@@ -435,4 +438,83 @@ fn three_d(one: &str) {
         a.state_mut().net.stop();
         until(&mut [&mut a, &mut b, &mut tv], "the room", |x| x.iter().all(|h| h.query_by_label("I play").is_some()));
     }
+}
+
+/// How many play and how many robots there are can be chosen with a remote control, up to 32.
+#[test]
+fn players_and_robots() {
+    let r = Relay::start(0).unwrap();
+    let mut t = player("TV", 3, (960.0, 540.0), true);
+    let press = |h: &mut H, k: Key| {
+        h.key_press(k);
+        h.run_steps(3);
+    };
+    connect(&mut t, &r);
+    t.run_steps(3);
+    press(&mut t, Key::Enter);
+    until(&mut [&mut t], "the room", |x| members(x[0]) == 1);
+    press(&mut t, Key::Enter);
+    until(&mut [&mut t], "a player", |x| sees(x[0], "One player"));
+    let to = |h: &mut H, keys: &[Key], label: &str| {
+        for _ in 0..12 {
+            for k in keys {
+                if h.get_by_label(label).is_focused() {
+                    return;
+                }
+                press(h, *k);
+            }
+        }
+        shot(h, "tv_lost_counts");
+        panic!("the arrows do not reach {label}");
+    };
+    press(&mut t, Key::ArrowRight);
+    to(&mut t, &[Key::ArrowUp], "Party with 5 games");
+    press(&mut t, Key::ArrowDown);
+    assert!(t.get_by_label("Players and robots").is_focused());
+    press(&mut t, Key::Enter);
+    t.run_steps(5);
+    assert!(sees(&t, "1 + 3 = 4 of 32"));
+    to(&mut t, &[Key::ArrowUp, Key::ArrowRight], "Robots +5");
+    for _ in 0..9 {
+        press(&mut t, Key::Enter);
+    }
+    assert!(sees(&t, "1 + 31 = 32 of 32"), "more than 32, or fewer");
+    shot(&mut t, "tv_counts");
+    to(&mut t, &[Key::ArrowDown, Key::ArrowRight], "Done");
+    press(&mut t, Key::Enter);
+    t.run_steps(5);
+    assert!(!sees(&t, "of 32"));
+
+    // By touch at the size of a phone; two people, of whom only one may play, and no robots.
+    let (mut a, mut b) = two(&r);
+    let mut p = player("Pia", 9, (390.0, 760.0), false);
+    connect(&mut p, &r);
+    p.state_mut().net.make("Pia", true);
+    until(&mut [&mut p], "a room", |x| members(x[0]) == 1);
+    p.run_steps(3);
+    click(&mut p, "Players and robots");
+    p.run_steps(5);
+    shot(&mut p, "phone_counts");
+    assert!(p.get_by_label("Robots +5").rect().right() < 390.0 && p.get_by_label("Players −5").rect().left() > 0.0);
+    click(&mut a, "Players and robots");
+    a.run_steps(5);
+    for _ in 0..8 {
+        click(&mut a, "Players −5");
+        a.run_steps(2);
+    }
+    for _ in 0..5 {
+        click(&mut a, "Robots −1");
+        a.run_steps(2);
+    }
+    assert!(sees(&a, "1 + 1 = 2 of 32"), "nobody can win alone");
+    for _ in 0..4 {
+        click(&mut a, "Robots +5");
+        a.run_steps(2);
+    }
+    assert!(sees(&a, "1 + 20 = 21 of 32"));
+    click(&mut a, "Done");
+    a.run_steps(5);
+    begin(&mut a, &mut b, "Bumper balls");
+    a.run_steps(20);
+    shot(&mut a, "counts_game");
 }

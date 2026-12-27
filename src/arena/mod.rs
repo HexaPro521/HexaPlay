@@ -1,4 +1,4 @@
-//! 78 small games in 3D for up to six, alone or in a row as a party. Robots take the free places.
+//! 78 small games in 3D for up to 32, alone or in a row as a party. Robots take the free places.
 //! The device that leads gives the beat; everybody computes the same world from the same steps.
 
 pub mod last;
@@ -25,9 +25,17 @@ pub fn find(id: &str) -> Option<&'static Mini> {
 }
 /// Several games in a row, by lot.
 pub const CUPS: [(&str, usize); 2] = [("party5", 5), ("party10", 10)];
-const ROBOTS: [&str; 6] = ["Bolt", "Rusty", "Pixel", "Gizmo", "Widget", "Sprocket"];
-/// Points in a party, by place.
-const WORTH: [i32; 6] = [10, 7, 5, 3, 2, 1];
+const ROBOTS: [&str; MOST] = [
+    "Bolt", "Rusty", "Pixel", "Gizmo", "Widget", "Sprocket", "Cog", "Chip", "Dynamo", "Gadget", "Tinker", "Rivet", "Clank", "Beep", "Turbo", "Zippy",
+    "Socket", "Piston", "Copper", "Magnet", "Buzz", "Servo", "Diode", "Spark", "Ratchet", "Tin", "Whirr", "Nickel", "Fuse", "Boop", "Crank", "Orbit",
+];
+/// Points in a party, by place. Among many, they go down evenly instead, so that every place counts.
+fn worth(place: usize, n: usize) -> i32 {
+    if n <= 6 {
+        return [10, 7, 5, 3, 2, 1][place.clamp(1, 6) - 1];
+    }
+    ((n - place) * 10 / (n - 1)) as i32 + match place { 1 => 3, 2 => 2, 3 => 1, _ => 0 }
+}
 const BOARD: i32 = 7 * HZ;
 
 pub fn name(names: &[String], i: usize) -> &str {
@@ -92,10 +100,14 @@ fn floor(w: &W, s: &mut Scene) {
     }
 }
 
+/// Two large teams have two colours.
+fn colour(w: &W, i: usize) -> usize {
+    if w.n() > 6 && matches!(w.mini.id, "football" | "tug") { i % 2 } else { i }
+}
 /// A hero: a six-sided body with eyes, hands and feet, and a hat that tells them apart without colours.
 fn hero(w: &W, s: &mut Scene, i: usize) {
     let h = &w.h[i];
-    let c = SEATS[i];
+    let c = SEATS[colour(w, i)];
     let key = |k: u32| 1000 + i as u32 * 40 + k;
     let yaw = h.face.x.atan2(h.face.z);
     let run = h.v.flat().len();
@@ -305,16 +317,21 @@ fn cam(w: &W, seat: Option<usize>, was: &[V3], k: f32) -> Cam {
     if w.follow != O {
         let i = seat.filter(|i| w.playing(*i)).or_else(|| w.live().into_iter().max_by(|a, b| w.h[*a].far.total_cmp(&w.h[*b].far))).or(seat).unwrap_or(0);
         let p = was.get(i).map_or(w.h[i].p, |p| p.mix(w.h[i].p, k));
-        c.c += v(p.x * w.follow.x, p.y * w.follow.y, p.z * w.follow.z);
+        // Not past the last lane, or the edge of the field.
+        let tiles = matches!(w.floor, Floor::Tiles(_));
+        let far = if tiles { w.gw as f32 * w.size() / 2.0 } else { w.h.iter().map(|h| h.home.x.abs()).fold(0.0, f32::max) + 1.1 };
+        let end = (far - c.half.x).max(0.0);
+        let deep = if tiles { (w.gh as f32 * w.size() / 2.0 - c.half.z).max(0.0) } else { 1e6 };
+        c.c += v((p.x * w.follow.x).clamp(-end, end), p.y * w.follow.y, (p.z * w.follow.z).clamp(-deep, deep));
     }
     c
 }
 /// The picture in the list of games: robots play it for a moment.
 pub fn thumb(r: &mut Renderer, slot: usize, m: &'static Mini) {
-    let mut w = W::new(m, 0, 7);
+    let mut w = W::new(m, 0, 4, 7);
     (0..READY + 110).for_each(|_| w.step());
     if w.mini.id == "bridge" {
-        w = W::new(m, 0, 7);
+        w = W::new(m, 0, 4, 7);
         (0..READY + 40).for_each(|_| w.step());
     }
     let c = cam(&w, None, &[], 1.0);
@@ -345,6 +362,7 @@ pub struct Arena {
     cup: Option<Cup>,
     seed: u64,
     people: usize,
+    robots: usize,
     was: Scene,
     now: Scene,
     was_p: Vec<V3>,
@@ -353,7 +371,8 @@ pub struct Arena {
     hands: Hands,
 }
 
-pub fn make(id: &str, people: usize, seed: u64) -> Option<Box<dyn Table>> {
+/// With so many robots, or as many as it takes for a good game.
+pub fn make(id: &str, people: usize, robots: Option<usize>, seed: u64) -> Option<Box<dyn Table>> {
     let cup = CUPS.iter().find(|c| c.0 == id).map(|c| {
         let mut games: Vec<&'static Mini> = all().collect();
         crate::rng::Rng::new(seed ^ 0xC0FFEE).shuffle(&mut games);
@@ -361,9 +380,10 @@ pub fn make(id: &str, people: usize, seed: u64) -> Option<Box<dyn Table>> {
         Cup { games, at: 0, total: vec![], won: vec![], board: 0, done: false }
     });
     let mini = cup.as_ref().map(|c| c.games[0]).or_else(|| find(id))?;
-    let w = W::new(mini, people, seed);
+    let robots = robots.unwrap_or(W::robots(people));
+    let w = W::new(mini, people, robots, seed);
     let now = draw(&w);
-    let mut a = Arena { cup, seed, people, was: Scene::default(), was_p: w.h.iter().map(|h| h.p).collect(), now, w, at: -9.0, beat: None, hands: Hands::default() };
+    let mut a = Arena { cup, seed, people, robots, was: Scene::default(), was_p: w.h.iter().map(|h| h.p).collect(), now, w, at: -9.0, beat: None, hands: Hands::default() };
     if let Some(c) = &mut a.cup {
         c.total = vec![0; a.w.n()];
     }
@@ -384,7 +404,7 @@ impl Arena {
                         c.done = true;
                     } else {
                         let robots: Vec<bool> = self.w.h.iter().map(|h| h.bot).collect();
-                        self.w = W::new(c.games[c.at], self.people, self.seed.wrapping_add(c.at as u64 * 7919));
+                        self.w = W::new(c.games[c.at], self.people, self.robots, self.seed.wrapping_add(c.at as u64 * 7919));
                         self.w.h.iter_mut().zip(robots).for_each(|(h, b)| h.bot = b);
                         self.now = Scene::default();
                     }
@@ -399,7 +419,7 @@ impl Arena {
         }
         self.w.step();
         if self.w.over_for_good() && let Some(c) = &mut self.cup {
-            c.won = (0..self.w.n()).map(|i| WORTH[self.w.place(i) - 1]).collect();
+            c.won = (0..self.w.n()).map(|i| worth(self.w.place(i), self.w.n())).collect();
             c.total.iter_mut().zip(&c.won).for_each(|(t, w)| *t += w);
             c.board = BOARD;
         }
@@ -556,8 +576,11 @@ impl Table for Arena {
             let p = self.was_p.get(i).map_or(w.h[i].p, |p| p.mix(w.h[i].p, k));
             let high = match w.look { Body::OnBall if w.mini.id == "snowroll" => 1.3 + w.h[i].a * 2.0, Body::OnBall => 3.0, Body::Sight => 0.55, Body::Ship => 1.2, Body::Car | Body::Tank => 1.9, _ => 1.5 };
             if let Some(q) = cam.project(p + v(0.0, high, 0.0), area).filter(|q| area.contains(*q)) {
-                let r = if Some(i) == cx.seat || !small || w.t < 0 { put(ui, q, Align2::CENTER_BOTTOM, name(cx.names, i), size, SEATS[i]) } else { Rect::from_center_size(q, Vec2::ZERO) };
-                if !w.h[i].tag.is_empty() {
+                // Among many, only people have their names above them.
+                let known = if w.n() > 8 { i < self.people && !small } else { !small || w.t < 0 };
+                let r = if Some(i) == cx.seat || known { put(ui, q, Align2::CENTER_BOTTOM, name(cx.names, i), size, SEATS[colour(w, i)]) } else { Rect::from_center_size(q, Vec2::ZERO) };
+                // Long ones of so many would cover the game.
+                if !w.h[i].tag.is_empty() && (w.n() <= 8 || i < self.people || w.h[i].tag.chars().count() < 4) {
                     put(ui, r.center_top(), Align2::CENTER_BOTTOM, &w.h[i].tag, size + 1.0, WHITE);
                 }
             }
@@ -682,8 +705,20 @@ impl Arena {
 }
 /// Places, names and what they got.
 fn list(ui: &Ui, area: Rect, cx: &Cx, title: &str, lines: Vec<(usize, usize, String)>) {
+    let mut lines = lines;
+    let least = if cx.tv { 30.0 } else { 20.0 };
     let row = if cx.tv { 44.0 } else { 34.0f32.min(area.height() / 9.0) };
+    let row = row.min((area.height() - 40.0) / (lines.len() + 1) as f32).max(least);
     let more = if title.is_empty() { 0.0 } else { row };
+    // The first ones, and always the own place.
+    let fit = (((area.height() - 40.0 - more) / row) as usize).max(3);
+    if lines.len() > fit {
+        let me = lines.iter().position(|l| Some(l.1) == cx.seat).filter(|n| *n >= fit);
+        if let Some(n) = me {
+            lines.swap(fit - 1, n);
+        }
+        lines.truncate(fit);
+    }
     let r = Rect::from_center_size(area.center(), vec2((area.width() - 24.0).min(420.0), row * lines.len() as f32 + 24.0 + more));
     let p = ui.painter();
     p.rect_filled(r, 14.0, cx.p.panel.gamma_multiply(0.94));
@@ -705,8 +740,8 @@ fn list(ui: &Ui, area: Rect, cx: &Cx, title: &str, lines: Vec<(usize, usize, Str
 mod tests {
     use super::*;
 
-    fn play(m: &'static Mini, people: usize, seed: u64) -> W {
-        let mut w = W::new(m, people, seed);
+    fn play(m: &'static Mini, people: usize, robots: usize, seed: u64) -> W {
+        let mut w = W::new(m, people, robots, seed);
         while !w.over_for_good() {
             w.step();
             assert!(w.t < m.secs * HZ + 200, "{} does not end", m.id);
@@ -726,33 +761,66 @@ mod tests {
         }
     }
     /// Robots play every game to its end; there is somebody who wins, and not always the same one.
-    #[test]
-    fn every_game_can_be_won() {
+    fn can_be_won(n: usize, games: &'static [Mini]) {
         let mut bad = vec![];
-        for m in all() {
-            let runs: Vec<W> = (0..8).map(|s| play(m, 0, s * 77 + 5)).collect();
+        for m in games {
+            let t = std::time::Instant::now();
+            let runs: Vec<W> = (0..8).map(|s| play(m, 0, n, s * 77 + 5)).collect();
+            let ms = t.elapsed().as_secs_f32() * 1000.0 / runs.iter().map(|w| w.t + READY).sum::<i32>() as f32;
             let long = runs.iter().map(|w| w.end.unwrap() / HZ).sum::<i32>() / 8;
-            let firsts: Vec<Vec<usize>> = runs.iter().map(|w| (0..4).filter(|i| w.place(*i) == 1).collect()).collect();
+            let firsts: Vec<Vec<usize>> = runs.iter().map(|w| (0..n).filter(|i| w.place(*i) == 1).collect()).collect();
             let alone = firsts.iter().filter(|f| f.len() == 1).count();
             let mut who: Vec<usize> = firsts.concat();
             who.sort();
             who.dedup();
             let detail: Vec<String> = runs.iter().take(2).map(|w| w.h.iter().map(|h| match m.goal { Goal::Last => h.out.map_or("-".into(), |t| (t / HZ).to_string()), Goal::First => h.fin.map_or(format!("({:.0})", h.far), |t| (t / HZ).to_string()), Goal::Most => h.score.to_string() }).collect::<Vec<_>>().join(" ")).collect();
             let team = matches!(m.id, "football" | "tug");
-            let ok = long >= 8 && (alone >= 3 || team) && who.len() > 1 && !(m.goal != Goal::Most && long >= m.secs - 1);
-            println!("{} {:10} {long:3}/{:3} s, alone {alone}/8, winners {who:?}: {}", if ok { "  " } else { "!!" }, m.id, m.secs, detail.join(" | "));
+            // Among many, a few may be first in the same moment.
+            let shared = firsts.iter().map(|f| f.len()).sum::<usize>() <= 8 * n.div_ceil(8);
+            let ok = long >= if n > 6 { 5 } else { 8 } && (alone >= 3 || team || n > 6 && alone > 0 && shared) && who.len() > 1 && !(m.goal != Goal::Most && long >= m.secs - 1);
+            println!("{} {n:2} {:10} {long:3}/{:3} s, {ms:.2} ms, alone {alone}/8, winners {who:?}: {}", if ok { "  " } else { "!!" }, m.id, m.secs, detail.join(" | "));
             if !ok {
                 bad.push(m.id);
             }
         }
-        assert!(bad.is_empty(), "{bad:?}");
+        assert!(bad.is_empty(), "{n}: {bad:?}");
+    }
+    #[test]
+    fn every_game_can_be_won() {
+        [&last::ALL[..], &most::ALL, &race::ALL, &skill::ALL].into_iter().for_each(|g| can_be_won(4, g));
+    }
+    #[test]
+    fn a_dozen_can_stay_in_or_collect() {
+        can_be_won(12, &last::ALL);
+        can_be_won(12, &most::ALL);
+    }
+    #[test]
+    fn a_dozen_can_race_and_aim() {
+        can_be_won(12, &race::ALL);
+        can_be_won(12, &skill::ALL);
+    }
+    #[test]
+    fn thirty_two_can_stay_in() {
+        can_be_won(32, &last::ALL);
+    }
+    #[test]
+    fn thirty_two_can_collect() {
+        can_be_won(32, &most::ALL);
+    }
+    #[test]
+    fn thirty_two_can_race() {
+        can_be_won(32, &race::ALL);
+    }
+    #[test]
+    fn thirty_two_can_aim() {
+        can_be_won(32, &skill::ALL);
     }
     #[test]
     fn the_same_steps_make_the_same_world() {
         for m in all() {
-            for people in [0, 2, 6] {
+            for (people, robots) in [(0, 4), (2, 2), (6, 0), (3, 29), (32, 0)] {
                 let run = || {
-                    let mut w = W::new(m, people, 99);
+                    let mut w = W::new(m, people, robots, 99);
                     let mut r = crate::rng::Rng::new(3);
                     for _ in 0..READY + 500 {
                         for i in 0..people {
@@ -774,7 +842,7 @@ mod tests {
     }
     #[test]
     fn a_party_counts_the_points() {
-        let mut a = make("party5", 2, 4).unwrap();
+        let mut a = make("party5", 2, None, 4).unwrap();
         let mut n = 0;
         while !a.over() {
             a.apply(None, &json!({"t": 8}), 0.0);

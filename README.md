@@ -13,12 +13,14 @@ Games to play together, each on their own screen, for Windows, Android phones, A
 
 ## 100 games
 
-**Party:** 5 or 10 of the 3D games by lot. Places give 10, 7, 5, 3, 2 or 1 points, and the most points win.
+**Party:** 5 or 10 of the 3D games by lot. Places give 10, 7, 5, 3, 2 or 1 points, and the most points win. With more
+than six in a game, the points go down evenly from 13 for the first place to 0 for the last.
 
-### 78 in 3D, for 1 to 6 players
+### 78 in 3D, for 1 to 32 players
 
-Everybody plays at the same time. Robots fill the places up to four players (six if there are more than four), and one goes on
-for somebody who leaves. Every game explains itself before it starts. They need only a stick and one button:
+Everybody plays at the same time. **Players and robots** in the room sets how many people play at the most and how many robots
+join, up to 32 together; people who find no place watch. On *Automatic*, robots fill the places up to four (six if there are more
+than four). A robot goes on for somebody who leaves. Every game explains itself before it starts. They need only a stick and one button:
 
 | | Stick | Button |
 |---|---|---|

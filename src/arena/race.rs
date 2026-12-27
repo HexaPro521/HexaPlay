@@ -18,8 +18,9 @@ fn track(w: &mut W, wide: f32, long: f32, theme: usize) {
     }
     [-1.0, 1.0].into_iter().for_each(|s| w.add(cube(5, v(s * wide, 1.6, -long), v(0.3, 3.2, 0.3), RED)));
     w.add(cube(5, v(0.0, 3.2, -long), v(wide * 2.0 + 0.3, 0.6, 0.3), RED));
-    w.view(v(0.0, 0.6, -4.0), v(wide + 0.8, 1.2, 6.5), 0.62);
-    w.follow = v(0.0, 0.0, 1.0);
+    // Of a very wide track only the part around the own hero can be seen.
+    w.view(v(0.0, 0.6, -4.0), v(wide.min(7.0) + 0.8, 1.2, 6.5), 0.62);
+    w.follow = v((wide > 7.0) as i32 as f32, 0.0, 1.0);
     w.s[7] = long;
 }
 /// Who has come far enough?
@@ -59,7 +60,7 @@ pub const ALL: [Mini; 17] = [
         bot: |w, i| (O, w.mash(i, 6.3)),
     },
     Mini {
-        id: "hurdles", name: "Hurdles", about: "Do not touch them", how: "You run by yourself. Button: jump.", goal: First, secs: 45,
+        id: "hurdles", name: "Hurdles", about: "Do not touch them", how: "You run by yourself. Button: jump. The later you jump, the faster you get.", goal: First, secs: 45,
         start: |w| {
             w.row(0.0, 1.6);
             track(w, w.n() as f32 * 0.85, 85.0, 4);
@@ -76,9 +77,14 @@ pub const ALL: [Mini; 17] = [
             for i in w.live() {
                 let jump = w.hit(i) && w.h[i].on;
                 let slow = w.h[i].stun > 0;
+                let z = w.h[i].p.z;
+                let next = w.of(1).map(|t| z - t.p.z).filter(|d| *d > 0.0).fold(99.0, f32::min);
                 let h = &mut w.h[i];
                 h.v.z += (if slow { -2.6 } else { -7.4 } - h.v.z) * 0.12;
-                if jump { h.v.y = w.jump }
+                if jump {
+                    h.v.y = w.jump;
+                    h.v.z -= (1.9 - next).clamp(0.0, 1.2) * 1.1;
+                }
                 h.v.y -= w.gravity * DT;
                 let was = h.p;
                 h.p += h.v * DT;
@@ -102,7 +108,7 @@ pub const ALL: [Mini; 17] = [
     Mini {
         id: "obstacles", name: "Obstacle run", about: "Left, right, and through", how: "You run by yourself. Steer around things; green strips make you faster.", goal: First, secs: 45,
         start: |w| {
-            w.row(0.0, 1.2);
+            w.crowd(0.0, 1.2, 3.9, 0.95);
             track(w, 4.5, 95.0, 5);
             let mut z = -8.0;
             while z > -88.0 {
@@ -159,7 +165,7 @@ pub const ALL: [Mini; 17] = [
         id: "tower", name: "Tower climb", about: "Up from ledge to ledge", how: "Left and right, button: jump. First at the flag wins.", goal: First, secs: 70,
         start: |w| {
             (w.floor, w.push, w.theme, w.jump, w.back, w.speed) = (Floor::None, false, 6, 10.2, false, 5.2);
-            w.row(0.0, 1.0);
+            w.squeeze(0.0, 1.0, 4.2);
             w.add(cube(1, v(0.0, -0.25, 0.0), v(9.0, 0.5, 1.8), STONE).solid());
             let mut x = 0.0f32;
             for k in 1..15 {
@@ -206,7 +212,7 @@ pub const ALL: [Mini; 17] = [
     Mini {
         id: "ski", name: "Downhill slalom", about: "Between the flags", how: "Left and right. Go through every gate; a missed one slows you down.", goal: First, secs: 50,
         start: |w| {
-            w.row(0.0, 1.1);
+            w.crowd(0.0, 1.1, 5.2, 0.9);
             track(w, 6.0, 130.0, 1);
             let mut x = 0.0;
             for k in 1..16 {
@@ -268,6 +274,14 @@ pub const ALL: [Mini; 17] = [
             for i in 0..w.n() {
                 w.h[i].p = v(-0.8 - (i / 2) as f32 * 1.3, 0.0, RZ + if i % 2 == 0 { -0.8 } else { 0.8 });
                 (w.h[i].face, w.h[i].k, w.h[i].a) = (v(1.0, 0.0, 0.0), 1, 3.0);
+                if w.n() > 6 {
+                    // Three next to each other, back along the road.
+                    let at = |x: f32| { let a = x / 16.0 * TAU; v(sin(a) * RX, 0.0, cos(a) * RZ + sin(a * 2.0) * 1.3) };
+                    let x = -0.25 - (i / 3) as f32 * 0.36;
+                    let f = (at(x + 0.1) - at(x)).unit();
+                    w.h[i].p = at(x) + f.side() * ((i % 3) as f32 * 1.25 - 1.25);
+                    w.h[i].face = f;
+                }
             }
             w.view(v(0.0, 0.0, 0.3), v(13.0, 0.8, 9.0), 1.0);
         },
@@ -339,8 +353,8 @@ pub const ALL: [Mini; 17] = [
     Mini {
         id: "lights", name: "Red light, green light", about: "Nobody moves!", how: "Walk while it is green. If you move on red, you start again.", goal: First, secs: 75,
         start: |w| {
-            w.row(0.0, 1.5);
-            track(w, w.n() as f32 * 0.8, 42.0, 7);
+            w.crowd(0.0, 1.5, 4.5, 0.9);
+            track(w, w.n().min(6) as f32 * 0.8, 42.0, 7);
             w.floor = Floor::Rect(6.0, 60.0);
             w.fence = Some((5.0, 59.0));
             w.speed = 4.0;
@@ -388,7 +402,8 @@ pub const ALL: [Mini; 17] = [
         start: |w| {
             (w.floor, w.push, w.theme) = (Floor::None, false, 0);
             for i in 0..w.n() {
-                w.h[i].p = v(-4.0 + i as f32 * 0.55, 4.0, 1.0 - i as f32 * 0.35);
+                let (k, row) = ((i % 6) as f32, (i / 6) as f32);
+                w.h[i].p = v(-4.0 + k * 0.55 - row * 0.09, 4.0 + row * 0.12, 1.0 - k * 0.35 - row * 0.05);
                 w.h[i].face = v(1.0, 0.0, 0.3);
             }
             w.view(v(0.0, 4.0, 0.0), v(7.4, 4.2, 1.4), 0.12);
@@ -441,7 +456,7 @@ pub const ALL: [Mini; 17] = [
                 x = to;
             }
             (0..7).for_each(|k| (w.grid[k], w.grid[77 + k]) = (42, 42));
-            w.row(7.6, 1.4);
+            w.squeeze(7.6, 1.4, 4.2);
             w.q = w.grid.clone();
             w.s[0] = 1.0;
             w.view(v(0.0, 0.0, 0.0), v(5.4, 0.6, 8.6), 0.95);
@@ -489,7 +504,7 @@ pub const ALL: [Mini; 17] = [
     Mini {
         id: "doors", name: "Which door?", about: "Some are only painted on", how: "Run through the doors. Real ones break open for everybody.", goal: First, secs: 60,
         start: |w| {
-            w.row(0.0, 1.3);
+            w.crowd(0.0, 1.3, 4.3, 0.9);
             track(w, 5.0, 48.0, 5);
             w.floor = Floor::Rect(5.0, 60.0);
             (w.fence, w.speed) = (Some((4.7, 59.0)), 5.6);
@@ -547,7 +562,9 @@ pub const ALL: [Mini; 17] = [
             super::most::maze(w, 25, 19, 0.7, 0.07);
             w.tall = |g| g as f32 * 0.5;
             (w.theme, w.push, w.r, w.speed) = (0, false, 0.26, 3.0);
-            for (i, c) in [26, 448, 48, 426, 36, 438].into_iter().enumerate().take(w.n()) {
+            // More than six share the corners.
+            for i in 0..w.n() {
+                let c = [26, 448, 48, 426, 36, 438][i % 6];
                 w.grid[c] = 0;
                 w.h[i].p = w.mid(c);
                 // Out of the corner in any case.
@@ -589,7 +606,7 @@ pub const ALL: [Mini; 17] = [
             w.add(cube(5, v(0.0, -0.75, 0.0), v(40.0, 0.2, 40.0), WATER));
             w.add(cube(6, v(0.0, -0.3, 8.0), v(16.0, 0.6, 2.4), GREEN).solid());
             w.add(cube(6, v(0.0, -0.3, -8.0), v(16.0, 0.6, 2.4), GREEN).solid());
-            w.row(7.8, 1.6);
+            w.crowd(7.8, 1.6, 7.0, 0.8);
             for r in 0..6 {
                 let s = [1.7, -2.1, 1.4, -2.6, 2.0, -1.6][r];
                 for k in 0..4 {
@@ -642,9 +659,10 @@ pub const ALL: [Mini; 17] = [
                 let x = w.h[i].p.x;
                 w.add(cube(5, v(x, -0.06, -15.0), v(0.1, 0.1, 32.0), COAL));
             }
-            [1.0, -31.0].into_iter().for_each(|z| w.add(cube(5, v(0.0, -2.0, z), v(12.0, 4.0, 2.0), WOOD)));
-            w.view(v(0.0, 0.6, -2.0), v(5.6, 1.4, 4.0), 0.5);
-            w.follow = v(0.0, 0.0, 1.0);
+            [1.0, -31.0].into_iter().for_each(|z| w.add(cube(5, v(0.0, -2.0, z), v(w.n() as f32 * 2.0, 4.0, 2.0), WOOD)));
+            let x = w.wide(1.7);
+            w.view(v(0.0, 0.6, -2.0), v(x + 0.5, 1.4, 4.0), 0.5);
+            w.follow.z = 1.0;
             w.s[7] = 30.0;
         },
         tick: |w| {
@@ -687,8 +705,9 @@ pub const ALL: [Mini; 17] = [
                 w.h[i].face = v(0.0, 0.0, -1.0);
                 w.add(body(5, Shape::Tube, v(x, -0.1, 0.0), v(1.9, 0.2, 1.9), SEATS[i]));
             }
-            w.add(cube(5, v(0.0, -0.7, 0.0), v(40.0, 1.0, 14.0), STONE));
-            w.view(v(0.0, 6.6, 0.0), v(6.4, 7.4, 1.2), 0.2);
+            w.add(cube(5, v(0.0, -0.7, 0.0), v(w.n() as f32 * 2.2 + 28.0, 1.0, 14.0), STONE));
+            let x = w.wide(2.2);
+            w.view(v(0.0, 6.6, 0.0), v(x.max(6.4), 7.4, 1.2), 0.2);
         },
         tick: |w| {
             for i in w.live() {
@@ -731,9 +750,10 @@ pub const ALL: [Mini; 17] = [
                 w.h[i].k = 1;
                 w.h[i].home = v(x, 0.0, 0.0);
             }
-            w.add(cube(5, v(0.0, -1.2, 0.0), v(30.0, 1.0, 8.0), WORLDS[4][2]));
-            w.view(v(0.0, 2.4, 0.0), v(6.8, 4.2, 0.6), 0.1);
-            w.follow = v(0.0, 1.0, 0.0);
+            w.add(cube(5, v(0.0, -1.2, 0.0), v(w.n() as f32 * 2.3 + 18.0, 1.0, 8.0), WORLDS[4][2]));
+            let x = w.wide(2.3);
+            w.view(v(0.0, 2.4, 0.0), v(x.max(6.8), 4.2, 0.6), 0.1);
+            w.follow.y = 1.0;
             w.s[7] = 28.0;
         },
         tick: |w| {
@@ -775,7 +795,7 @@ pub const ALL: [Mini; 17] = [
         start: |w| {
             w.row(0.0, 1.6);
             (w.floor, w.push, w.theme) = (Floor::None, false, 4);
-            w.add(cube(5, v(0.0, -0.8, -30.0), v(40.0, 0.2, 90.0), WATER));
+            w.add(cube(5, v(0.0, -0.8, -30.0), v(w.n() as f32 * 1.6 + 32.0, 0.2, 90.0), WATER));
             // `q` are the stones that are there.
             let mut z = 0;
             w.q = vec![0];
@@ -788,8 +808,9 @@ pub const ALL: [Mini; 17] = [
                     w.add(body(5, Shape::Tube, v(w.h[i].p.x, -0.15, -1.3 * z as f32), v(1.1, 0.3, 1.1), if z == *w.q.last().unwrap() { GOLD } else { STONE }));
                 }
             }
-            w.view(v(0.0, 0.4, -3.4), v(5.4, 1.2, 5.0), 0.7);
-            w.follow = v(0.0, 0.0, 1.0);
+            let x = w.wide(1.6);
+            w.view(v(0.0, 0.4, -3.4), v(x.max(5.4), 1.2, 5.0), 0.7);
+            w.follow.z = 1.0;
         },
         tick: |w| {
             for i in w.live() {

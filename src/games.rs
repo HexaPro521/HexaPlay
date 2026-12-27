@@ -47,15 +47,15 @@ pub const FLAT: [Info; 22] = [
 pub fn all() -> &'static [Info] {
     static ALL: std::sync::OnceLock<Vec<Info>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
-        let mut v: Vec<Info> = crate::arena::all().map(|m| Info { id: m.id, name: m.name, about: m.about, how: m.how, least: 1, most: 6 }).collect();
+        let mut v: Vec<Info> = crate::arena::all().map(|m| Info { id: m.id, name: m.name, about: m.about, how: m.how, least: 1, most: theme::MOST }).collect();
         v.extend(FLAT);
         v
     })
 }
 /// Several of them in a row. These are no games of their own.
 pub const PARTIES: [Info; 2] = [
-    Info { id: "party5", name: "Party with 5 games", about: "", how: "Points for every game", least: 1, most: 6 },
-    Info { id: "party10", name: "Party with 10 games", about: "", how: "Points for every game", least: 1, most: 6 },
+    Info { id: "party5", name: "Party with 5 games", about: "", how: "Points for every game", least: 1, most: theme::MOST },
+    Info { id: "party10", name: "Party with 10 games", about: "", how: "Points for every game", least: 1, most: theme::MOST },
 ];
 pub fn info(id: &str) -> Option<&'static Info> {
     all().iter().chain(&PARTIES).find(|g| g.id == id)
@@ -102,10 +102,10 @@ pub trait Table {
     }
 }
 
-/// `n` players; the same seed makes the same game on every device.
-pub fn make(id: &str, n: usize, seed: u64) -> Option<Box<dyn Table>> {
+/// `n` players, and robots in the 3D games; the same seed makes the same game on every device.
+pub fn make(id: &str, n: usize, robots: Option<usize>, seed: u64) -> Option<Box<dyn Table>> {
     let g = info(id)?;
-    if !(g.least..=g.most).contains(&n) {
+    if !(g.least..=g.most).contains(&n) || n + robots.unwrap_or(0) > theme::MOST {
         return None;
     }
     Some(match id {
@@ -115,7 +115,7 @@ pub fn make(id: &str, n: usize, seed: u64) -> Option<Box<dyn Table>> {
         "sudoku" => Box::new(Together::new(n, seed)),
         "chess" => Box::new(Chess { all: vec![chess::Board::default()], moves: vec![], gave_up: None, pick: None, promote: None, moved: -9.0, at: None }),
         "four" => Box::new(Four { game: four::Four::default(), at: -9.0, key: None }),
-        _ => return crate::arena::make(id, n, seed).or_else(|| crate::party::make(id, n, seed)),
+        _ => return crate::arena::make(id, n, robots, seed).or_else(|| crate::party::make(id, n, seed)),
     })
 }
 
@@ -1114,8 +1114,8 @@ mod tests {
     #[test]
     fn nonsense_does_no_harm() {
         for g in all() {
-            let mut t = make(g.id, g.least, 4).unwrap();
-            assert!(make(g.id, g.most + 1, 4).is_none());
+            let mut t = make(g.id, g.least, None, 4).unwrap();
+            assert!(make(g.id, g.most + 1, None, 4).is_none());
             for v in [json!(null), json!(99), json!(-1), json!("x"), json!([]), json!([-1, 5, 7]), json!([500, true]), json!({"rows": 900}), json!({"out": 77})] {
                 t.apply(Some(0), &v, 0.0);
                 t.apply(None, &v, 0.0);
