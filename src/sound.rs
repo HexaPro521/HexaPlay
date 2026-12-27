@@ -377,6 +377,17 @@ mod out {
         }
         pub fn buzz(&mut self, _: u32) {}
     }
+    /// Needs a computer with a speaker: `cargo test speaker -- --ignored`. Plays without being heard.
+    #[cfg(test)]
+    #[test]
+    #[ignore]
+    fn speaker() {
+        let mut o = Out::default();
+        o.play(Sfx::Win, 0.0, 1.0);
+        assert!(o.stream.is_some(), "no sound device can be opened");
+        std::thread::sleep(std::time::Duration::from_millis(2600));
+        assert!(o.mix.lock().unwrap().voices.is_empty(), "the device does not ask for sound");
+    }
     #[cfg(test)]
     #[test]
     fn mixing() {
