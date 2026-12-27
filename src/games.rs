@@ -9,6 +9,7 @@ use eframe::egui::{Align2, Color32, CursorIcon, Event, FontFamily, FontId, Id, K
 use hexa_ui::Palette;
 use serde_json::{Value, json};
 
+#[derive(Clone, Copy)]
 pub struct Info {
     pub id: &'static str,
     pub name: &'static str,
@@ -17,7 +18,8 @@ pub struct Info {
     pub least: usize,
     pub most: usize,
 }
-pub const ALL: [Info; 22] = [
+/// The games without 3D.
+pub const FLAT: [Info; 22] = [
     Info { id: "snakes", name: "Snakes", about: "The last one alive wins", how: "Arrow keys or swiping. Do not hit the walls or anybody.", least: 2, most: 6 },
     Info { id: "trails", name: "Light trails", about: "Every trail stays. Box them in", how: "Arrow keys or swiping. Do not hit the walls or any trail.", least: 2, most: 6 },
     Info { id: "blocks", name: "Blocks battle", about: "Full rows land on the others", how: "Arrows move and turn, Enter drops. On a phone: wipe, tap to turn, flick down.", least: 2, most: 6 },
@@ -41,14 +43,30 @@ pub const ALL: [Info; 22] = [
     Info { id: "flood", name: "Colour flood", about: "Grow by changing colour", how: "Choose a colour to take the fields next to yours.", least: 2, most: 2 },
     Info { id: "noughts", name: "Noughts and crosses", about: "Three in a row", how: "Three of yours in a line win.", least: 2, most: 2 },
 ];
+/// All games: those in 3D first.
+pub fn all() -> &'static [Info] {
+    static ALL: std::sync::OnceLock<Vec<Info>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut v: Vec<Info> = crate::arena::all().map(|m| Info { id: m.id, name: m.name, about: m.about, how: m.how, least: 1, most: 6 }).collect();
+        v.extend(FLAT);
+        v
+    })
+}
+/// Several of them in a row. These are no games of their own.
+pub const PARTIES: [Info; 2] = [
+    Info { id: "party5", name: "Party with 5 games", about: "", how: "Points for every game", least: 1, most: 6 },
+    Info { id: "party10", name: "Party with 10 games", about: "", how: "Points for every game", least: 1, most: 6 },
+];
 pub fn info(id: &str) -> Option<&'static Info> {
-    ALL.iter().find(|g| g.id == id)
+    all().iter().chain(&PARTIES).find(|g| g.id == id)
 }
 
 /// What a game needs to show itself.
 pub struct Cx<'a> {
     pub p: Palette,
     pub art: &'a Art,
+    /// Draws in 3D, if this device can.
+    pub view: Option<&'a mut crate::arena::render::Renderer>,
     pub now: f64,
     pub moving: bool,
     /// Used with a remote control: every choice has to be reachable with arrows and one button.
@@ -71,6 +89,10 @@ pub trait Table {
     /// What is going on, in one line.
     fn line(&self, names: &[String], seat: Option<usize>) -> String;
     fn over(&self) -> bool;
+    /// For tests: the same on every device.
+    fn sum(&self) -> u64 {
+        0
+    }
     fn points(&self) -> Option<Vec<i32>> {
         None
     }
@@ -93,7 +115,7 @@ pub fn make(id: &str, n: usize, seed: u64) -> Option<Box<dyn Table>> {
         "sudoku" => Box::new(Together::new(n, seed)),
         "chess" => Box::new(Chess { all: vec![chess::Board::default()], moves: vec![], gave_up: None, pick: None, promote: None, moved: -9.0, at: None }),
         "four" => Box::new(Four { game: four::Four::default(), at: -9.0, key: None }),
-        _ => return crate::party::make(id, n, seed),
+        _ => return crate::arena::make(id, n, seed).or_else(|| crate::party::make(id, n, seed)),
     })
 }
 
@@ -1091,7 +1113,7 @@ mod tests {
     }
     #[test]
     fn nonsense_does_no_harm() {
-        for g in &ALL {
+        for g in all() {
             let mut t = make(g.id, g.least, 4).unwrap();
             assert!(make(g.id, g.most + 1, 4).is_none());
             for v in [json!(null), json!(99), json!(-1), json!("x"), json!([]), json!([-1, 5, 7]), json!([500, true]), json!({"rows": 900}), json!({"out": 77})] {

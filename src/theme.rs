@@ -27,3 +27,33 @@ pub const SEATS: [Color32; 6] = [hex(0x4CC9F0), hex(0xF15BB5), hex(0xF9C74F), he
 pub const SENT: Color32 = hex(0x8A8A94);
 /// The seven falling blocks.
 pub const BLOCKS: [Color32; 7] = [hex(0x67E8F9), hex(0xF5C451), hex(0xC06BF0), hex(0x7EDC8A), hex(0xF47B8F), hex(0x7AA5EE), hex(0xF5A05B)];
+
+// The 3D games ---------------------------------------------------------------------------
+
+/// Top and bottom of the sky, then two colours of the floor and that of its side.
+pub const WORLDS: [[Color32; 5]; 8] = [
+    [hex(0x3F8FD8), hex(0xBFE3F5), hex(0x6CC36B), hex(0x5DB45E), hex(0x8A6242)], // meadow
+    [hex(0x5C9BD6), hex(0xE4F2FA), hex(0xE6F1F8), hex(0xCFE2EE), hex(0x86B4D3)], // ice
+    [hex(0x2A1033), hex(0xD9552B), hex(0x7B6F78), hex(0x6A5F69), hex(0x3B333B)], // lava
+    [hex(0x070A1C), hex(0x2B2A66), hex(0x5A5FA8), hex(0x4C5096), hex(0x2F3168)], // space
+    [hex(0x2C9AC9), hex(0xC9F0F3), hex(0xF0D9A0), hex(0xE5CB8C), hex(0xB99658)], // beach
+    [hex(0x7A3E9D), hex(0xF7B7D2), hex(0xF4C6DF), hex(0xE9AFD0), hex(0xB4649A)], // sweets
+    [hex(0x1B2434), hex(0x59708C), hex(0x7F8FA3), hex(0x718196), hex(0x46536A)], // town
+    [hex(0x14305E), hex(0x6CB6D9), hex(0xC89B66), hex(0xBB8D59), hex(0x7C5733)], // wood
+];
+pub const LAVA: Color32 = hex(0xF4691E);
+pub const WATER: Color32 = hex(0x2E86C8);
+pub const GOLD: Color32 = hex(0xFFD23F);
+pub const RED: Color32 = hex(0xE5383B);
+pub const GREEN: Color32 = hex(0x38B65A);
+pub const BLUE: Color32 = hex(0x3A78E0);
+pub const VIOLET: Color32 = hex(0x9156D9);
+pub const ORANGE: Color32 = hex(0xF58A2C);
+pub const WHITE: Color32 = hex(0xF6F6F8);
+pub const COAL: Color32 = hex(0x2A2A31);
+pub const STONE: Color32 = hex(0x8C8C98);
+pub const WOOD: Color32 = hex(0xA8713F);
+pub const ROAD: Color32 = hex(0x4A4A54);
+pub const PINK: Color32 = hex(0xF48FB8);
+/// Colours that are called by name.
+pub const CALLED: [(Color32, &str); 5] = [(RED, "RED"), (BLUE, "BLUE"), (GOLD, "YELLOW"), (GREEN, "GREEN"), (VIOLET, "VIOLET")];

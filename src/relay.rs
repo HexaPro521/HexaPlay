@@ -24,7 +24,7 @@ const ROOMS: usize = 500;
 const PEOPLE: usize = 12;
 const CONNECTIONS: usize = 400;
 /// The longest game that is kept, in steps, and the longest step.
-const STEPS: usize = 60_000;
+const STEPS: usize = 200_000;
 const STEP: usize = 600;
 /// Messages a second, on average, before the rest is left out.
 const RATE: f64 = 60.0;

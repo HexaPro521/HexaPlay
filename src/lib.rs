@@ -1,3 +1,4 @@
+pub mod arena;
 pub mod art;
 pub mod games;
 pub mod gpu;

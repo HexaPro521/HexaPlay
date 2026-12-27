@@ -1,0 +1,87 @@
+//! Every 3D game drawn off-screen, as a watcher sees it and on a phone. Pictures are left in target/tmp/shots.
+
+use eframe::egui::{self, vec2};
+use egui_kittest::Harness;
+use hexaplay::arena::{self, render::Renderer, world::READY};
+use hexaplay::art::Art;
+use hexaplay::games::{Cx, Table};
+use serde_json::json;
+
+struct Show {
+    art: Art,
+    view: Option<Renderer>,
+    table: Box<dyn Table>,
+    now: f64,
+}
+impl eframe::App for Show {
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        let p = hexa_ui::Palette::new(&hexa_ui::PLAY, true);
+        let names = ["Ann".to_string(), "Bob".to_string()];
+        let mut cx = Cx { p, art: &self.art, view: self.view.as_mut(), now: self.now, moving: true, tv: false, seat: Some(0), names: &names, here: &[true, true], leads: false, act: vec![], say: vec![] };
+        self.table.show(ui, &mut cx);
+    }
+}
+fn harness(size: (f32, f32)) -> Harness<'static, Show> {
+    Harness::builder().with_size(vec2(size.0, size.1)).wgpu().build_eframe(|cc| {
+        cc.egui_ctx.set_fonts(hexa_ui::fonts());
+        hexa_ui::install(&cc.egui_ctx, &hexa_ui::PLAY);
+        Show { art: Art::new(&cc.egui_ctx), view: cc.wgpu_render_state.as_ref().map(Renderer::new), table: arena::make("coins", 2, 1).unwrap(), now: 0.0 }
+    })
+}
+/// Draws the game after so many steps; the picture must not be empty.
+fn shot(h: &mut Harness<'static, Show>, id: &str, steps: i32, name: &str) {
+    let mut t = arena::make(id, 2, 11).unwrap();
+    // Robots play for both.
+    t.apply(None, &json!({"away": 0}), 0.0);
+    t.apply(None, &json!({"away": 1}), 0.0);
+    (0..steps).for_each(|_| t.apply(None, &json!({"t": 1}), 0.0));
+    h.state_mut().table = t;
+    h.state_mut().now += 1.0;
+    h.run_steps(2);
+    let i = h.render().unwrap();
+    let mut colors: Vec<_> = i.pixels().step_by(97).map(|p| [p[0] / 24, p[1] / 24, p[2] / 24]).collect();
+    colors.sort();
+    colors.dedup();
+    assert!(colors.len() > 12, "{id} shows nearly nothing: {}", colors.len());
+    let d = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("shots").join("3d");
+    std::fs::create_dir_all(&d).unwrap();
+    i.save(d.join(format!("{name}.png"))).unwrap();
+}
+fn some(part: usize) {
+    let mut h = harness((640.0, 400.0));
+    for m in arena::all().skip(part).step_by(3) {
+        shot(&mut h, m.id, READY + 190, m.id);
+    }
+}
+#[test]
+fn a_third_of_all_games() {
+    some(0);
+}
+#[test]
+fn another_third() {
+    some(1);
+}
+#[test]
+fn the_last_third() {
+    some(2);
+}
+#[test]
+fn on_a_phone_and_around_the_game() {
+    let mut h = harness((390.0, 760.0));
+    for id in ["paint", "obstacles", "goals", "beat", "karts", "gallery"] {
+        shot(&mut h, id, READY + 190, &format!("phone-{id}"));
+    }
+    shot(&mut h, "sumo", 40, "phone-intro");
+    shot(&mut h, "coins", READY + 45 * 30 + 50, "phone-end");
+    let mut h = harness((960.0, 600.0));
+    shot(&mut h, "bridge", READY + 40, "wide-bridge");
+    shot(&mut h, "party5", 40, "wide-intro");
+    // Far enough for the ranking after the first game.
+    let mut t = arena::make("party5", 2, 11).unwrap();
+    let mut n = 0;
+    while t.points().unwrap().iter().all(|p| *p == 0) {
+        t.apply(None, &json!({"t": 1}), 0.0);
+        n += 1;
+    }
+    shot(&mut h, "party5", n + 20, "wide-ranking");
+}

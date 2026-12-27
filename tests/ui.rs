@@ -13,7 +13,7 @@ type H = Harness<'static, App>;
 
 fn player(name: &str, seed: u64, size: (f32, f32), tv: bool) -> H {
     let saved = format!("{{\"name\":\"{name}\"}}");
-    let mut h = Harness::builder().with_step_dt(0.03).with_size(vec2(size.0, size.1)).wgpu().build_eframe(move |cc| App::new(&cc.egui_ctx, Some(&saved), None, Rng::new(seed), Device { tv, ..Default::default() }));
+    let mut h = Harness::builder().with_step_dt(0.03).with_size(vec2(size.0, size.1)).wgpu().build_eframe(move |cc| App::new(&cc.egui_ctx, Some(&saved), None, Rng::new(seed), Device { tv, ..Default::default() }).on(cc));
     h.run_steps(2);
     h
 }
@@ -62,6 +62,9 @@ fn two(r: &Relay) -> (H, H) {
     (a, b)
 }
 fn begin(a: &mut H, b: &mut H, game: &str) {
+    if games::FLAT.iter().any(|g| g.name == game) {
+        click(a, "Board and puzzle (22)");
+    }
     a.get_by_label(game).scroll_to_me();
     a.run_steps(4);
     click(a, game);
@@ -215,13 +218,29 @@ fn everything_with_a_remote_control() {
     // A TV only shows the games at first. "I play" is chosen, as nothing else can be.
     press(&mut t, Key::Enter);
     until(&mut [&mut t], "a player", |x| sees(x[0], "One player"));
+    // The arrows reach a party, then the kinds of games, then the pictures.
+    let to = |h: &mut H, keys: &[Key], label: &str| {
+        for _ in 0..12 {
+            for k in keys {
+                if h.get_by_label(label).is_focused() {
+                    return;
+                }
+                press(h, *k);
+            }
+        }
+        shot(h, "tv_lost");
+        panic!("the arrows do not reach {label}");
+    };
     press(&mut t, Key::ArrowRight);
+    to(&mut t, &[Key::ArrowUp], "Party with 5 games");
+    to(&mut t, &[Key::ArrowDown], "3D games (78)");
+    to(&mut t, &[Key::ArrowDown], "Bumper balls");
     shot(&mut t, "tv_choose");
-    // Mine hunt is the last on the left that one person can play. The list moves along.
-    for _ in 0..8 {
-        press(&mut t, Key::ArrowDown);
-    }
-    press(&mut t, Key::ArrowLeft);
+    to(&mut t, &[Key::ArrowUp], "3D games (78)");
+    to(&mut t, &[Key::ArrowRight], "Board and puzzle (22)");
+    press(&mut t, Key::Enter);
+    // The list moves along.
+    to(&mut t, &[Key::ArrowDown, Key::ArrowLeft], "Mine hunt");
     t.run_steps(25);
     let at = t.get_by_label("Mine hunt").rect();
     assert!(at.top() > 0.0 && at.bottom() < 540.0, "the chosen game is out of sight: {at:?}");
@@ -241,7 +260,7 @@ fn everything_with_a_remote_control() {
     press(&mut t, Key::Escape);
     t.run_steps(4);
     assert!(sees(&t, "Leave the room"));
-    assert!(games::ALL.len() == 22);
+    assert!(games::all().len() == 100);
 }
 
 /// A popup takes the selection, wherever that was, and keeps it: nothing under it can be reached.
@@ -292,7 +311,7 @@ fn party(list: &[&str]) {
     let mut rng = Rng::new(7);
     for name in list {
         begin(&mut a, &mut b, name);
-        let id = games::ALL.iter().find(|g| g.name == *name).unwrap().id;
+        let id = games::all().iter().find(|g| g.name == *name).unwrap().id;
         let mut steps = 0;
         for round in 0..90 {
             for h in [&mut a, &mut b] {
@@ -351,4 +370,69 @@ fn trails_and_a_finger() {
     click(blue, "a3 blue");
     click(blue, "b4");
     until(&mut [&mut a, &mut b], "the piece", |x| x.iter().all(|h| h.query_by_label("b4 blue").is_some()));
+}
+
+/// The 3D games as they are played: keys that are held, a finger, a TV that watches, and robots for the rest.
+#[test]
+fn three_d_together() {
+    three_d("Paint");
+}
+#[test]
+fn three_d_party() {
+    three_d("");
+}
+fn three_d(one: &str) {
+    use eframe::egui::{Event, Modifiers, TouchDeviceId, TouchId, TouchPhase, pos2};
+    let r = Relay::start(0).unwrap();
+    let (mut a, mut b) = two(&r);
+    let mut tv = player("TV", 5, (960.0, 540.0), true);
+    connect(&mut tv, &r);
+    let code = a.state().net.room.as_ref().unwrap().code.clone();
+    tv.state_mut().net.join(&code, "TV", false);
+    until(&mut [&mut a, &mut b, &mut tv], "the TV", |x| members(x[0]) == 3);
+    // Time for the small pictures in the list.
+    for _ in 0..40 {
+        [&mut a, &mut b, &mut tv].into_iter().for_each(|h| h.step());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    shot(&mut a, "3d_room");
+    shot(&mut b, "3d_room_phone");
+    shot(&mut tv, "3d_room_tv");
+    // Here the processor draws, for three windows at once.
+    [&mut a, &mut b, &mut tv].into_iter().for_each(|h| h.state_mut().view.as_mut().unwrap().fine = 0.35);
+    let name = if one.is_empty() { "Party with 5 games" } else { games::info("paint").unwrap().name };
+    {
+        begin(&mut a, &mut b, name);
+        let key = |h: &mut H, key: Key, pressed: bool| h.event(Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE });
+        let touch = |h: &mut H, phase, x: f32, y: f32| h.event(Event::Touch { device_id: TouchDeviceId(1), id: TouchId(4), phase, pos: pos2(x, y), force: None });
+        key(&mut a, Key::ArrowRight, true);
+        touch(&mut b, TouchPhase::Start, 90.0, 600.0);
+        touch(&mut b, TouchPhase::Move, 90.0, 550.0);
+        let t = Instant::now();
+        let mut same = 0;
+        while t.elapsed() < Duration::from_secs(8) {
+            // Not more pictures than a real screen shows, or the graphics card gets a queue of them.
+            std::thread::sleep(Duration::from_millis(25));
+            [&mut a, &mut b, &mut tv].into_iter().for_each(|h| h.step());
+            for h in [&b, &tv] {
+                if h.state().steps() == a.state().steps() && a.state().steps() > 0 {
+                    assert_eq!(h.state().sum(), a.state().sum(), "{name} after {} steps", a.state().steps());
+                    same += 1;
+                }
+            }
+            if same % 40 == 0 {
+                key(&mut a, Key::Space, same % 80 == 0);
+            }
+        }
+        assert!(same > 20, "seldom at the same step: {same}");
+        // As many steps as the clock says: eight seconds at thirty, less what a slow computer drops.
+        assert!(a.state().steps() > 120, "only {} steps", a.state().steps());
+        shot(&mut a, &format!("3d_{}", name.len()));
+        shot(&mut b, &format!("3d_{}_phone", name.len()));
+        shot(&mut tv, &format!("3d_{}_tv", name.len()));
+        key(&mut a, Key::ArrowRight, false);
+        touch(&mut b, TouchPhase::End, 90.0, 550.0);
+        a.state_mut().net.stop();
+        until(&mut [&mut a, &mut b, &mut tv], "the room", |x| x.iter().all(|h| h.query_by_label("I play").is_some()));
+    }
 }

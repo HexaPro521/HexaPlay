@@ -53,6 +53,10 @@ pub struct App {
     pub device: Device,
     write: Option<Box<dyn Fn(&str)>>,
     art: Art,
+    /// For the 3D games. The window gives it.
+    pub view: Option<crate::arena::render::Renderer>,
+    /// Whether the list shows the games without 3D.
+    flat: bool,
     rng: Rng,
     code: String,
     game: Option<(Start, Box<dyn Table>)>,
@@ -94,6 +98,8 @@ impl App {
             device,
             write,
             art: Art::new(ctx),
+            view: None,
+            flat: false,
             rng,
             game: None,
             over_at: None,
@@ -108,6 +114,11 @@ impl App {
             relay: None,
             problem: None,
         }
+    }
+    /// With what the window draws with.
+    pub fn on(mut self, cc: &eframe::CreationContext) -> App {
+        self.view = cc.wgpu_render_state.as_ref().map(crate::arena::render::Renderer::new);
+        self
     }
     fn store(&self) {
         if let Some(w) = &self.write {
@@ -207,6 +218,10 @@ impl App {
     /// How many steps this device has seen, for tests.
     pub fn steps(&self) -> usize {
         self.steps
+    }
+    /// The state of the game, for tests.
+    pub fn sum(&self) -> u64 {
+        self.game.as_ref().map_or(0, |g| g.1.sum())
     }
     pub fn game_over(&self) -> bool {
         self.game.as_ref().is_some_and(|g| g.1.over())
@@ -553,17 +568,52 @@ impl App {
             let ready = room.members.iter().filter(|m| m.play && m.here).count();
             let lead = room.members.iter().find(|m| m.id == room.leader).map_or("", |m| &m.name);
             ui.label(RichText::new(if room.leads() { "Choose a game".into() } else { format!("{lead} chooses a game") }).font(bold(20.0)));
-            ui.label(RichText::new(match ready { 0 => "Nobody plays yet".into(), 1 => "One player so far. Most games need two.".into(), n => format!("{n} players") }).color(p.dim));
+            ui.label(RichText::new(match ready { 0 => "Nobody plays yet".into(), 1 => "One player so far. Robots join in the 3D games.".into(), n => format!("{n} players") }).color(p.dim));
             ui.add_space(8.0);
+            hexa_ui::swipe(ui, "kinds", |ui| {
+                let high = if app.device.tv { 44.0 } else { 36.0 };
+                let on = room.leads() && ready > 0;
+                ui.add_enabled_ui(on, |ui| {
+                    for g in &games::PARTIES {
+                        let r = if g.id == "party5" { hexa_ui::primary_sized(ui, &PLAY, g.name, vec2(172.0, high)) } else { ui.add_sized([172.0, high], Button::new(g.name)) };
+                        if on && g.id == "party5" {
+                            app.first(&r);
+                        }
+                        if r.on_hover_text("Different 3D games in a row, with a ranking").clicked() {
+                            app.begin(g);
+                        }
+                    }
+                    if ui.add_sized([110.0, high], Button::new("By lot")).on_hover_text("One 3D game").clicked() {
+                        let k = app.rng.below(games::all().len() - games::FLAT.len());
+                        app.begin(&games::all()[k]);
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let n = games::FLAT.len();
+                for (flat, name) in [(false, format!("3D games ({})", games::all().len() - n)), (true, format!("Board and puzzle ({n})"))] {
+                    let b = Button::new(RichText::new(name).font(if app.flat == flat { bold(14.0) } else { FontId::proportional(14.0) })).selected(app.flat == flat);
+                    if ui.add_sized([150.0, 34.0], b).clicked() {
+                        app.flat = flat;
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            let split = games::all().len() - games::FLAT.len();
+            let shown = if app.flat { &games::all()[split..] } else { &games::all()[..split] };
+            let mut drawn = false;
             let cols = if ui.available_width() > 640.0 { 3 } else { 2 };
             let w = (ui.available_width() - 10.0 * (cols - 1) as f32) / cols as f32;
-            let mut chosen = false;
-            egui::Grid::new("games").spacing(vec2(10.0, 10.0)).show(ui, |ui| {
-                for (i, g) in games::ALL.iter().enumerate() {
+            egui::Grid::new(("games", app.flat)).spacing(vec2(10.0, 10.0)).show(ui, |ui| {
+                for (i, g) in shown.iter().enumerate() {
                     let on = room.leads() && ready >= g.least;
-                    let r = tile(ui, p, &app.art, g, vec2(w, 168.0), on);
-                    if on && !std::mem::replace(&mut chosen, true) {
-                        app.first(&r);
+                    let r = tile(ui, p, &app.art, g, vec2(w, 168.0), on, app.view.as_ref().filter(|_| !app.flat).map(|v| v.have(1 + i)));
+                    // Pictures are made when they are first seen, one at a time.
+                    if !app.flat && !drawn && ui.is_rect_visible(r.rect) && let Some(v) = &mut app.view && v.have(1 + i).is_none() && let Some(m) = crate::arena::find(g.id) {
+                        drawn = true;
+                        crate::arena::thumb(v, 1 + i, m);
+                        ui.ctx().request_repaint();
                     }
                     if app.reached == Some(r.id) || r.gained_focus() {
                         r.scroll_to_me(Some(egui::Align::Center));
@@ -688,7 +738,7 @@ impl App {
                 }
                 ui.add_space(4.0);
                 let can = !self.menu && !self.net.lost();
-                let mut cx = Cx { p: *p, art: &self.art, now, moving, tv: self.device.tv, seat: seat.filter(|_| can), names: &start.names, here: &here, leads: room.leads() && self.net.open, act: vec![], say: vec![] };
+                let mut cx = Cx { p: *p, art: &self.art, view: self.view.as_mut(), now, moving, tv: self.device.tv, seat: seat.filter(|_| can), names: &start.names, here: &here, leads: room.leads() && self.net.open, act: vec![], say: vec![] };
                 table.show(ui, &mut cx);
                 (cx.act, cx.say)
             })
@@ -789,7 +839,7 @@ fn steer(ctx: &egui::Context, before: Option<Id>) -> Option<Id> {
 }
 
 /// A game in the list, with a small picture.
-fn tile(ui: &mut Ui, p: &Palette, art: &Art, g: &Info, size: egui::Vec2, on: bool) -> Response {
+fn tile(ui: &mut Ui, p: &Palette, art: &Art, g: &Info, size: egui::Vec2, on: bool, three: Option<Option<egui::TextureId>>) -> Response {
     let (r, resp) = ui.allocate_exact_size(size, if on { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, on, g.name));
     let paint = ui.painter();
@@ -802,6 +852,20 @@ fn tile(ui: &mut Ui, p: &Palette, art: &Art, g: &Info, size: egui::Vec2, on: boo
     let q = Rect::from_center_size(Pos2::new(r.center().x, r.top() + 46.0), vec2(64.0, 64.0));
     let seat = |i: usize| theme::SEATS[i].gamma_multiply(fade);
     let cell = |x: f32, y: f32, n: f32| Rect::from_min_size(q.min + vec2(x, y) * (64.0 / n), vec2(64.0, 64.0) / n).shrink(1.5);
+    if let Some(id) = three {
+        // The picture goes from side to side.
+        let q = Rect::from_min_size(r.min, vec2(r.width(), 92.0));
+        if let Some(id) = id {
+            let round = egui::CornerRadius { nw: 10, ne: 10, sw: 0, se: 0 };
+            let k = (q.width() / q.height() / (336.0 / 200.0)).min(1.0);
+            let h = (336.0 / 200.0 / (q.width() / q.height())).min(1.0);
+            let uv = Rect::from_center_size(Pos2::new(0.5, 0.5), vec2(k, h));
+            egui::Image::from_texture((id, q.size())).uv(uv).corner_radius(round).tint(Color32::WHITE.gamma_multiply(fade)).paint_at(ui, q);
+        }
+        if resp.has_focus() {
+            paint.rect_stroke(r, 10.0, Stroke::new(3.0, p.accent), StrokeKind::Inside);
+        }
+    } else {
     match g.id {
         "snakes" => {
             for (i, y) in [(0, 0.3), (1, 0.7)] {
@@ -835,12 +899,13 @@ fn tile(ui: &mut Ui, p: &Palette, art: &Art, g: &Info, size: egui::Vec2, on: boo
         }),
         id => crate::party::sign(paint, id, q, p, fade),
     }
+    }
     let text = |y: f32, t: String, f: FontId, c: Color32| {
         let g = ui.painter().layout(t, f, c, r.width() - 14.0);
         ui.painter().galley(Pos2::new(r.center().x - g.size().x / 2.0, r.top() + y), g, c);
     };
-    text(86.0, g.name.into(), bold(15.0), p.text.gamma_multiply(fade));
-    text(108.0, g.about.into(), FontId::proportional(12.5), p.dim.gamma_multiply(fade));
+    text(if three.is_some() { 96.0 } else { 86.0 }, g.name.into(), bold(15.0), p.text.gamma_multiply(fade));
+    text(if three.is_some() { 117.0 } else { 108.0 }, g.about.into(), FontId::proportional(12.5), p.dim.gamma_multiply(fade));
     text(146.0, if g.most == 2 { "2 players".into() } else { format!("{} to {} players", g.least, g.most) }, FontId::proportional(11.5), p.dim.gamma_multiply(fade));
     resp
 }

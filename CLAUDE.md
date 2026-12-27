@@ -1,6 +1,6 @@
 # HexaPlay
 
-HexaPlay is 22 games for several people over a relay server, for Windows, Android, Android TV and the browser, written in Rust with egui/eframe.
+HexaPlay is 100 games (78 of them in 3D) for several people over a relay server, for Windows, Android, Android TV and the browser, written in Rust with egui/eframe.
 It is one of the Hexa apps, which look and work alike. `README.md` says what it can do.
 
 ## Code
@@ -8,6 +8,10 @@ It is one of the Hexa apps, which look and work alike. `README.md` says what it 
 - `net.rs`: the player's side, with reconnecting. `PORT` and `VERSION` are here.
 - `games.rs`: the list of games, and the first six on the screen. `rules/`: the rules; `snakes.rs` and `party.rs` are from here,
   the others are copies from HexaGames.
+- `arena/`: the 3D games. `world.rs`: heroes, things, floors, robots, one step of 1/30 s; `last.rs`, `most.rs`, `race.rs`,
+  `skill.rs`: the games, each a `Mini` in `ALL` with `start`, `tick` and `bot`; `render.rs`: the 3D drawing with wgpu (must also
+  run on WebGL2); `mod.rs`: what everything looks like, stick and button, the party. The leader sends `{"t":n}` steps, everybody
+  sends the stick and button. A new game shows up in the list by itself; change the counts in its tests and here.
 - `party.rs`: the board that the other games share, and their looks. A new game of turns needs `Play` (rules), `Look` (size, cells,
   drawing), a line in `make`, `sign` and `games::ALL`, and its name in the `party_` tests. Keys, touch and TV then work by themselves.
 - `ui.rs`: finding a server, the room, the frame around a game. `web.rs` with `web/bridge.js`: the browser and Android.
@@ -15,6 +19,9 @@ It is one of the Hexa apps, which look and work alike. `README.md` says what it 
 ## Rules
 - Every step of a game goes through the relay and comes back to all in one order. Only `apply` changes a game, and it must do
   the same on every device: no clock, no own random numbers, only the seed. Check who sent a step and whether it is allowed.
+- In `arena/` the rules may use only `+ - * /` and `sqrt` on numbers, and `sin`, `cos`, `dir` from its `math.rs`: those of the
+  system differ between devices. Drawing may use anything.
+- The robots must be able to finish each game, but not always the same one first: `every_game_can_be_won` prints what they do.
 - Raise `VERSION` in `net.rs` when messages or rules change; relay and players of different versions refuse each other.
 - The relay is open to a network: keep its limits (sizes, rates, rooms), and never let it read files.
 - Everything must work with arrows, Enter and Back (`Device::tv`), by touch at 390 x 844, and with a mouse.
@@ -27,6 +34,7 @@ It is one of the Hexa apps, which look and work alike. `README.md` says what it 
 
 ## Checks
 - Run `cargo test` before every commit and, after touching `#[cfg]` lines or web code, build the website.
+- `tests/arena.rs` draws every 3D game; look at `target/tmp/shots/3d` after changing one.
 - `tests/ui.rs` plays with several windows on a real relay and leaves pictures in `target/tmp/shots`.
 
 ## Releases

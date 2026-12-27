@@ -11,6 +11,28 @@ Games to play together, each on their own screen, for Windows, Android phones, A
    - **Android app, Android TV, Windows app:** start HexaPlay. It finds the server by itself; type the four letters.
 4. Whoever leads the room chooses a game. A TV only shows the game, until its **I play** is switched on.
 
+## 100 games
+
+**Party:** 5 or 10 of the 3D games by lot. Places give 10, 7, 5, 3, 2 or 1 points, and the most points win.
+
+### 78 in 3D, for 1 to 6 players
+
+Everybody plays at the same time. Robots fill the places up to four players (six if there are more than four), and one goes on
+for somebody who leaves. Every game explains itself before it starts. They need only a stick and one button:
+
+| | Stick | Button |
+|---|---|---|
+| Computer | arrow keys or WASD | space, Enter or a click |
+| Phone | left thumb, anywhere | right thumb, anywhere |
+| TV | arrows of the remote | OK |
+
+- **The last one wins:** Bumper balls, Ice sumo, Falling floor, Colour call, Sweeping bar, Jump rope, Meteor shower, Cannon alley, Hot bomb, Hole in the wall, Tipping plate, Rising lava, Angry bull, Falling chairs, Ghost tag, Laser grid, Rolling log, Storm, Snowball fight, Bomb maze, Tank battle, Six goals, Unlucky plate.
+- **The most points:** Coin rain, Paint the floor, Keep the crown, Moving spotlight, Sheep herding, Gem thieves, Whack the mole, Only your colour, Treasure hunt, Football, Pop the balloons, Shooting gallery, Space rocks, Bumper cars, Snowball rolling, Hungry frogs, Dot maze, Duck parade, Skydive, Steal the tail, Cross the road.
+- **Races:** Button sprint, Hurdles, Obstacle run, Tower climb, Downhill slalom, Kart race, Rowing, Red light, green light, Flap, Invisible bridge, Which door?, Maze race, River crossing, High wire, Moon landing, Coconut climb, One or two?.
+- **Skill, timing and memory:** Stop the clock, High striker, One more breath, Copy the dance, Quick draw, Arrow beat, Block tower, Hoops, Gone fishing, How many?, Three cups, Bowling, Archery, Long jump, Curling, Tug of war, Odd one out.
+
+### 22 board and puzzle games
+
 | Game | Players | |
 |---|---|---|
 | Snakes | 2 to 6 | Arrow keys or swiping. Do not hit the walls or anybody. |
@@ -36,7 +58,7 @@ Games to play together, each on their own screen, for Windows, Android phones, A
 | Colour flood | 2 | Choose a colour to take the fields next to yours. |
 | Noughts and crosses | 2 | Three of yours in a line win. |
 
-In games for two, the others watch. If somebody leaves a game of three or more, their turns are skipped after a moment.
+In board games for two, the others watch. If somebody leaves a board game of three or more, their turns are skipped after a moment.
 
 Everything works with the arrows and the middle button of a remote control. Back opens the menu.
 
@@ -59,6 +81,7 @@ server; to enter a room, they also need its letters.
 - The public website can only connect to servers with a secure `https` address. At home, open the address of the server instead.
 - The server knows no accounts and keeps nothing: when it closes, the rooms are gone.
 - All players need the same version.
+- The 3D games run at the speed of the leader's device: let a fast one lead. On a slow device they are drawn less sharply.
 
 ## Build and test
 
