@@ -1,12 +1,15 @@
 # HexaPlay
 
-HexaPlay is six games for several people over a relay server, for Windows, Android, Android TV and the browser, written in Rust with egui/eframe.
+HexaPlay is 22 games for several people over a relay server, for Windows, Android, Android TV and the browser, written in Rust with egui/eframe.
 It is one of fourteen Hexa apps that look and work alike. `README.md` says what it can do.
 
 ## Code
 - `relay.rs`: the server. `Hub` knows rooms and people but no games; the rest is the network and the website it hands out.
 - `net.rs`: the player's side, with reconnecting. `PORT` and `VERSION` are here.
-- `games.rs`: the games on the screen. `rules/`: the rules; all but `snakes.rs` are copies from HexaGames.
+- `games.rs`: the list of games, and the first six on the screen. `rules/`: the rules; `snakes.rs` and `party.rs` are from here,
+  the others are copies from HexaGames.
+- `party.rs`: the board that the other games share, and their looks. A new game of turns needs `Play` (rules), `Look` (size, cells,
+  drawing), a line in `make`, `sign` and `games::ALL`, and its name in the `party_` tests. Keys, touch and TV then work by themselves.
 - `ui.rs`: finding a server, the room, the frame around a game. `web.rs` with `web/bridge.js`: the browser and Android.
 
 ## Rules

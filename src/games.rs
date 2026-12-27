@@ -17,13 +17,29 @@ pub struct Info {
     pub least: usize,
     pub most: usize,
 }
-pub const ALL: [Info; 6] = [
+pub const ALL: [Info; 22] = [
     Info { id: "snakes", name: "Snakes", about: "The last one alive wins", how: "Arrow keys or swiping. Do not hit the walls or anybody.", least: 2, most: 6 },
+    Info { id: "trails", name: "Light trails", about: "Every trail stays. Box them in", how: "Arrow keys or swiping. Do not hit the walls or any trail.", least: 2, most: 6 },
     Info { id: "blocks", name: "Blocks battle", about: "Full rows land on the others", how: "Arrows move and turn, Enter drops. On a phone: wipe, tap to turn, flick down.", least: 2, most: 6 },
+    Info { id: "sums", name: "Quick sums", about: "The first right answer counts", how: "Everybody at once. Choose the right answer first.", least: 1, most: 6 },
+    Info { id: "words", name: "Guess the word", about: "Letter by letter, in turns", how: "A right letter gives points and another turn.", least: 1, most: 6 },
+    Info { id: "ladders", name: "Snakes and ladders", about: "Roll your way to the top", how: "Roll the die. A six rolls again.", least: 2, most: 6 },
+    Info { id: "dice", name: "Five dice", about: "Three rolls, thirteen lines", how: "Roll, choose dice to keep, roll again. Then choose a line for the points.", least: 1, most: 6 },
+    Info { id: "lucky", name: "Lucky fifty", about: "Roll on, or keep what you have?", how: "Add up your rolls, but a one loses them. 50 points win.", least: 2, most: 6 },
+    Info { id: "pairs", name: "Pairs", about: "Remember where they were", how: "Turn two cards. A pair gives another turn.", least: 1, most: 6 },
+    Info { id: "boxes", name: "Dots and boxes", about: "Close boxes, line by line", how: "Draw a line. Who closes a box gets it, and draws again.", least: 2, most: 4 },
     Info { id: "mines", name: "Mine hunt", about: "Everybody on one field, for points", how: "Free field 1 point, marked mine 2, a mistake costs 3.", least: 1, most: 6 },
     Info { id: "sudoku", name: "Sudoku together", about: "One puzzle, who fills in the most?", how: "A right number gives 1 point, a wrong one costs 1.", least: 1, most: 6 },
-    Info { id: "chess", name: "Chess", about: "Two play, the others watch", how: "Choose a piece, then where it goes.", least: 2, most: 2 },
-    Info { id: "four", name: "Four in a row", about: "Two play, the others watch", how: "Choose a column.", least: 2, most: 2 },
+    Info { id: "chess", name: "Chess", about: "Check and mate", how: "Choose a piece, then where it goes.", least: 2, most: 2 },
+    Info { id: "checkers", name: "Checkers", about: "Jump over them all", how: "Choose a piece, then where it goes. Who can take has to.", least: 2, most: 2 },
+    Info { id: "ships", name: "Battleships", about: "Find the hidden fleet", how: "Choose where to shoot. A hit shoots again.", least: 2, most: 2 },
+    Info { id: "reversi", name: "Reversi", about: "Turn the others to your colour", how: "Enclose pieces to turn them. The most pieces win.", least: 2, most: 2 },
+    Info { id: "four", name: "Four in a row", about: "Drop your discs", how: "Choose a column.", least: 2, most: 2 },
+    Info { id: "five", name: "Five in a row", about: "On a large board", how: "Five of yours in a line win, also slanting.", least: 2, most: 2 },
+    Info { id: "hex", name: "Hex", about: "Connect your two sides", how: "Connect the two sides that have your colour.", least: 2, most: 2 },
+    Info { id: "mancala", name: "Mancala", about: "Stones round the board", how: "Choose one of your pits. End in your store to go again.", least: 2, most: 2 },
+    Info { id: "flood", name: "Colour flood", about: "Grow by changing colour", how: "Choose a colour to take the fields next to yours.", least: 2, most: 2 },
+    Info { id: "noughts", name: "Noughts and crosses", about: "Three in a row", how: "Three of yours in a line win.", least: 2, most: 2 },
 ];
 pub fn info(id: &str) -> Option<&'static Info> {
     ALL.iter().find(|g| g.id == id)
@@ -71,13 +87,13 @@ pub fn make(id: &str, n: usize, seed: u64) -> Option<Box<dyn Table>> {
         return None;
     }
     Some(match id {
-        "snakes" => Box::new(Snakes { game: snakes::Snakes::new(n, seed), last: None, swipe: Swipe::default() }),
+        "snakes" | "trails" => Box::new(Snakes { game: snakes::Snakes::new(n, seed, id == "trails"), last: None, swipe: Swipe::default() }),
         "blocks" => Box::new(Battle::new(n, seed)),
         "mines" => Box::new(Hunt { field: Field::new(16, 12, 32), owner: vec![None; 16 * 12], points: vec![0; n], rng: Rng::new(seed), mark: false, at: None, ask: false, last: String::new() }),
         "sudoku" => Box::new(Together::new(n, seed)),
         "chess" => Box::new(Chess { all: vec![chess::Board::default()], moves: vec![], gave_up: None, pick: None, promote: None, moved: -9.0, at: None }),
         "four" => Box::new(Four { game: four::Four::default(), at: -9.0, key: None }),
-        _ => return None,
+        _ => return crate::party::make(id, n, seed),
     })
 }
 
@@ -100,12 +116,12 @@ fn hit(ui: &Ui, k: Key) -> bool {
     ui.input_mut(|i| i.consume_key(Modifiers::NONE, k))
 }
 /// The main button of a remote control or keyboard.
-fn enter(ui: &Ui) -> bool {
+pub fn enter(ui: &Ui) -> bool {
     let a = hit(ui, Key::Enter);
     hit(ui, Key::Space) || a
 }
 /// Arrow keys or WASD, all that came since the last picture: a slow TV may get two at once. Not while a button is chosen.
-fn directions(ui: &Ui) -> Vec<Dir> {
+pub fn directions(ui: &Ui) -> Vec<Dir> {
     if ui.memory(|m| m.focused().is_some()) {
         return vec![];
     }
@@ -164,11 +180,11 @@ impl Swipe {
         })
     }
 }
-fn wins(names: &[String], seat: Option<usize>, w: usize) -> String {
+pub fn wins(names: &[String], seat: Option<usize>, w: usize) -> String {
     if seat == Some(w) { "You win!".into() } else { format!("{} wins!", names[w]) }
 }
 /// The end of a game for points.
-fn most(names: &[String], seat: Option<usize>, points: &[i32]) -> String {
+pub fn most(names: &[String], seat: Option<usize>, points: &[i32]) -> String {
     let best = points.iter().max().copied().unwrap_or(0);
     let first: Vec<usize> = (0..points.len()).filter(|i| points[*i] == best).collect();
     match first[..] {
@@ -204,7 +220,7 @@ fn ask<T: Copy>(ui: &Ui, title: &str, columns: usize, all: &[(&str, T)]) -> Opti
         None => None,
     }
 }
-fn cursor(ui: &Ui, r: Rect, c: Color32) {
+pub fn cursor(ui: &Ui, r: Rect, c: Color32) {
     ui.painter().rect_stroke(r, 3.0, Stroke::new(4.0, Color32::BLACK.gamma_multiply(0.6)), StrokeKind::Inside);
     ui.painter().rect_stroke(r.shrink(0.5), 3.0, Stroke::new(2.5, c), StrokeKind::Inside);
 }
@@ -266,7 +282,7 @@ impl Table for Snakes {
         for (i, s) in self.game.all.iter().enumerate() {
             let col = theme::SEATS[i].gamma_multiply(if s.alive { 1.0 } else { 0.22 });
             for (k, two) in s.body.iter().zip(s.body.iter().skip(1)).enumerate() {
-                let w = c * (0.78 - 0.25 * k as f32 / s.body.len() as f32);
+                let w = c * if self.game.trails { 0.45 } else { 0.78 - 0.25 * k as f32 / s.body.len() as f32 };
                 paint.line_segment([mid(*two.0), mid(*two.1)], Stroke::new(w, col));
                 paint.circle_filled(mid(*two.1), w / 2.0, col);
             }
@@ -289,7 +305,7 @@ impl Table for Snakes {
             None if g.steps <= snakes::READY => "Get ready…".into(),
             None => match seat {
                 Some(s) if !g.all[s].alive => "You are out".into(),
-                _ => format!("{} snakes left", g.all.iter().filter(|s| s.alive).count()),
+                _ => format!("{} {}", g.all.iter().filter(|s| s.alive).count(), if g.trails { "still drive" } else { "snakes left" }),
             },
         }
     }
@@ -297,7 +313,7 @@ impl Table for Snakes {
         self.game.over()
     }
     fn points(&self) -> Option<Vec<i32>> {
-        Some(self.game.all.iter().map(|s| s.eaten).collect())
+        (!self.game.trails).then(|| self.game.all.iter().map(|s| s.eaten).collect())
     }
 }
 
@@ -926,7 +942,7 @@ impl Table for Chess {
         (!self.over()).then(|| self.side())
     }
 }
-fn turn_of(names: &[String], seat: Option<usize>, turn: usize) -> String {
+pub fn turn_of(names: &[String], seat: Option<usize>, turn: usize) -> String {
     if seat == Some(turn) { "Your turn".into() } else { format!("{}'s turn", names[turn]) }
 }
 

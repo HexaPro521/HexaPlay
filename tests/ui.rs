@@ -217,6 +217,15 @@ fn everything_with_a_remote_control() {
     until(&mut [&mut t], "a player", |x| sees(x[0], "One player"));
     press(&mut t, Key::ArrowRight);
     shot(&mut t, "tv_choose");
+    // Mine hunt is the last on the left that one person can play. The list moves along.
+    for _ in 0..8 {
+        press(&mut t, Key::ArrowDown);
+    }
+    press(&mut t, Key::ArrowLeft);
+    t.run_steps(25);
+    let at = t.get_by_label("Mine hunt").rect();
+    assert!(at.top() > 0.0 && at.bottom() < 540.0, "the chosen game is out of sight: {at:?}");
+    shot(&mut t, "tv_choose_far");
     press(&mut t, Key::Enter);
     until(&mut [&mut t], "mines", |x| sees(x[0], "32 mines left"));
     for k in [Key::ArrowDown, Key::ArrowLeft, Key::Enter] {
@@ -232,7 +241,7 @@ fn everything_with_a_remote_control() {
     press(&mut t, Key::Escape);
     t.run_steps(4);
     assert!(sees(&t, "Leave the room"));
-    assert!(games::ALL.len() == 6);
+    assert!(games::ALL.len() == 22);
 }
 
 /// A popup takes the selection, wherever that was, and keeps it: nothing under it can be reached.
@@ -269,4 +278,77 @@ fn a_remote_control_stays_in_the_popup() {
     t.run_steps(3);
     press(&mut t, &[Key::Enter]);
     assert!(sees(&t, "TVC"));
+}
+
+/// Two people with keys, one of them on a phone, and a TV that watches: nobody gets stuck, and all see the same.
+fn party(list: &[&str]) {
+    let r = Relay::start(0).unwrap();
+    let (mut a, mut b) = two(&r);
+    let mut tv = player("TV", 5, (960.0, 540.0), true);
+    connect(&mut tv, &r);
+    let code = a.state().net.room.as_ref().unwrap().code.clone();
+    tv.state_mut().net.join(&code, "TV", false);
+    until(&mut [&mut a, &mut b, &mut tv], "the TV", |x| members(x[0]) == 3);
+    let mut rng = Rng::new(7);
+    for name in list {
+        begin(&mut a, &mut b, name);
+        let id = games::ALL.iter().find(|g| g.name == *name).unwrap().id;
+        let mut steps = 0;
+        for round in 0..90 {
+            for h in [&mut a, &mut b] {
+                for _ in 0..rng.below(3) {
+                    h.key_press([Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight][rng.below(4)]);
+                }
+                h.step();
+                h.key_press(Key::Enter);
+                h.step();
+            }
+            until(&mut [&mut a, &mut b, &mut tv], "a step", |_| true);
+            steps = a.state().steps();
+            if round == 30 || a.state().game_over() && round < 30 {
+                (0..12).for_each(|_| [&mut a, &mut b, &mut tv].into_iter().for_each(|h| h.step()));
+                shot(&mut a, &format!("party_{id}"));
+                shot(&mut b, &format!("party_{id}_phone"));
+                shot(&mut tv, &format!("party_{id}_tv"));
+            }
+            if a.state().game_over() {
+                break;
+            }
+        }
+        assert!(steps > 4, "{name}: only {steps} steps");
+        until(&mut [&mut a, &mut b, &mut tv], "the same game", |x| x.iter().all(|h| h.state().steps() == x[0].state().steps() && h.state().playing_points() == x[0].state().playing_points()));
+        a.state_mut().net.stop();
+        until(&mut [&mut a, &mut b, &mut tv], "the room", |x| x.iter().all(|h| h.query_by_label("I play").is_some()));
+    }
+}
+#[test]
+fn party_one() {
+    party(&["Quick sums", "Guess the word", "Snakes and ladders", "Five dice", "Lucky fifty"]);
+}
+#[test]
+fn party_two() {
+    party(&["Pairs", "Dots and boxes", "Checkers", "Battleships", "Reversi"]);
+}
+#[test]
+fn party_three() {
+    party(&["Five in a row", "Hex", "Mancala", "Colour flood", "Noughts and crosses"]);
+}
+#[test]
+fn trails_and_a_finger() {
+    let r = Relay::start(0).unwrap();
+    let (mut a, mut b) = two(&r);
+    begin(&mut a, &mut b, "Light trails");
+    until(&mut [&mut a, &mut b], "the start", |x| sees(x[1], "2 still drive"));
+    let t = Instant::now();
+    until(&mut [&mut a, &mut b], "a while", |_| t.elapsed() > Duration::from_millis(900));
+    shot(&mut a, "party_trails");
+    until(&mut [&mut a, &mut b], "the end", |x| x.iter().all(|h| h.state().game_over()));
+    a.state_mut().net.stop();
+    until(&mut [&mut a, &mut b], "the room", |x| x.iter().all(|h| h.query_by_label("I play").is_some()));
+    // Checkers by touch: a piece, then a field. The second player sees the board turned.
+    begin(&mut a, &mut b, "Checkers");
+    let blue = if sees(&a, "Your turn") { &mut a } else { &mut b };
+    click(blue, "a3 blue");
+    click(blue, "b4");
+    until(&mut [&mut a, &mut b], "the piece", |x| x.iter().all(|h| h.query_by_label("b4 blue").is_some()));
 }

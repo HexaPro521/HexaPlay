@@ -5,6 +5,7 @@ pub mod motion;
 pub mod net;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod relay;
+pub mod party;
 pub mod rng;
 pub mod rules;
 pub mod theme;

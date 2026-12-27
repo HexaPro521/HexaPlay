@@ -4,6 +4,7 @@ use crate::art::Art;
 use crate::games::{self, Cx, Info, Table, bold};
 use crate::net::{Net, News};
 use crate::rng::Rng;
+use crate::rules::small::Dir;
 use crate::theme;
 use eframe::egui::{self, Align2, Button, Color32, Event, FontId, Frame, Id, Key, Margin, Modal, Modifiers, Order, Panel, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, vec2};
 use hexa_ui::{PLAY, Palette};
@@ -56,6 +57,9 @@ pub struct App {
     code: String,
     game: Option<(Start, Box<dyn Table>)>,
     over_at: Option<f64>,
+    steps: usize,
+    /// What the arrows have just moved to: a list scrolls there.
+    reached: Option<Id>,
     menu: bool,
     /// The field that the letters on the screen write into, for remote controls.
     typing: Option<Field>,
@@ -93,6 +97,8 @@ impl App {
             rng,
             game: None,
             over_at: None,
+            steps: 0,
+            reached: None,
             menu: false,
             typing: None,
             search: Search { until: -1.0, ..Default::default() },
@@ -168,7 +174,7 @@ impl App {
         for n in all {
             match n {
                 News::Start(v, log) => {
-                    (self.over_at, self.menu, self.game) = (None, false, None);
+                    (self.over_at, self.menu, self.game, self.steps) = (None, false, None, 0);
                     let Ok(s) = serde_json::from_value::<Start>(v) else { continue };
                     if s.names.len() != s.seats.len() {
                         continue;
@@ -179,6 +185,7 @@ impl App {
                 }
                 News::Stop => (self.game, self.menu) = (None, false),
                 News::Do(who, v) => {
+                    self.steps += 1;
                     if let Some((s, t)) = &mut self.game {
                         t.apply(s.seats.iter().position(|i| *i == who), &v, now);
                     }
@@ -196,6 +203,13 @@ impl App {
     /// The points in the game on the screen, for tests.
     pub fn playing_points(&self) -> Option<Vec<i32>> {
         self.game.as_ref().and_then(|g| g.1.points())
+    }
+    /// How many steps this device has seen, for tests.
+    pub fn steps(&self) -> usize {
+        self.steps
+    }
+    pub fn game_over(&self) -> bool {
+        self.game.as_ref().is_some_and(|g| g.1.over())
     }
     /// Who would play. More people than places: those are drawn by lot.
     fn begin(&mut self, g: &Info) {
@@ -293,7 +307,7 @@ impl App {
         if self.typing.is_some() {
             self.letters(ui, &p);
         }
-        steer(&ctx, chosen);
+        self.reached = steer(&ctx, chosen);
         // Seen from a sofa, it has to be plain what is chosen.
         if self.device.tv && let Some(f) = ctx.memory(|m| m.focused()) && let Some(r) = ctx.read_response(f) {
             ctx.debug_painter().rect_stroke(r.rect.expand(3.0), 8.0, Stroke::new(3.0, p.accent), StrokeKind::Outside);
@@ -519,16 +533,16 @@ impl App {
             if !room.members.iter().any(|m| m.play && m.here) {
                 app.first(&check);
             }
-            if check.gained_focus() {
-                check.scroll_to_me(None);
+            if app.reached == Some(check.id) {
+                check.scroll_to_me(Some(egui::Align::Center));
             }
             if check.changed() {
                 app.net.play(plays);
             }
             if wide {
                 let r = ui.button("Leave the room");
-                if r.gained_focus() {
-                    r.scroll_to_me(None);
+                if app.reached == Some(r.id) {
+                    r.scroll_to_me(Some(egui::Align::Center));
                 }
                 if r.clicked() {
                     app.net.leave();
@@ -551,8 +565,8 @@ impl App {
                     if on && !std::mem::replace(&mut chosen, true) {
                         app.first(&r);
                     }
-                    if r.gained_focus() {
-                        r.scroll_to_me(None);
+                    if app.reached == Some(r.id) || r.gained_focus() {
+                        r.scroll_to_me(Some(egui::Align::Center));
                     }
                     if on && r.clicked() {
                         ui.memory_mut(|m| m.surrender_focus(r.id));
@@ -722,52 +736,56 @@ pub fn unchosen(r: &Response) -> bool {
     let under = r.ctx.read_response(f).is_some_and(|o| o.layer_id != r.layer_id && o.layer_id.order == Order::Background);
     under && r.layer_id.order != Order::Background
 }
+/// The next one in a direction.
+pub fn toward<T>(from: Rect, d: Dir, all: impl Iterator<Item = (T, Rect)>) -> Option<T> {
+    // Turned so that "down" is where to go: how far, and how far to the side.
+    let turned = |r: Rect| match d {
+        Dir::Down => (r.y_range(), r.x_range()),
+        Dir::Up => (egui::Rangef::new(-r.max.y, -r.min.y), r.x_range()),
+        Dir::Right => (r.x_range(), r.y_range()),
+        Dir::Left => (egui::Rangef::new(-r.max.x, -r.min.x), r.y_range()),
+    };
+    let (go, side) = turned(from);
+    let level = matches!(d, Dir::Left | Dir::Right);
+    let next = all.filter_map(|(t, r)| {
+        let (g, s) = turned(r);
+        if g.min < go.center() || g.center() <= go.center() {
+            return None;
+        }
+        let far = (g.min - go.max).max(0.0);
+        let off = (s.min - side.max).max(side.min - s.max).max(0.0);
+        // Left and right stay in their row, more or less.
+        (!level || off <= 40.0 + far).then_some((far + off * 2.0 + (s.center() - side.center()).abs() * 0.05, t))
+    });
+    next.min_by(|a, b| a.0.total_cmp(&b.0)).map(|n| n.1)
+}
 /// Moves to the next button with the arrow keys. egui does that by itself, but it also goes to buttons under a popup,
 /// sees nothing that lies too far to the side, and takes one step when two keys come at once.
-fn steer(ctx: &egui::Context, before: Option<Id>) {
+fn steer(ctx: &egui::Context, before: Option<Id>) -> Option<Id> {
     if ctx.text_edit_focused() {
-        return;
+        return None;
     }
     let keys: Vec<Key> = ctx.input(|i| i.events.iter().filter_map(|e| match e { Event::Key { key, pressed: true, modifiers, .. } if !modifiers.any() => Some(*key), _ => None }).collect());
     let keys: Vec<Key> = keys.into_iter().filter(|k| matches!(k, Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown)).collect();
     if keys.is_empty() {
-        return;
+        return None;
     }
     ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
     // Chosen just now, because of this very key.
-    let Some(from) = ctx.memory(|m| m.focused()).filter(|f| before == Some(*f)) else { return };
-    let Some(layer) = ctx.read_response(from).map(|r| r.layer_id) else { return };
+    let from = ctx.memory(|m| m.focused()).filter(|f| before == Some(*f))?;
+    let layer = ctx.read_response(from)?.layer_id;
     let all: Vec<(Id, Rect)> = ctx.viewport(|v| v.this_pass.widgets.get_layer(layer).filter(|w| w.enabled && w.sense.is_focusable() && w.sense.senses_click()).map(|w| (w.id, w.rect)).collect());
     let mut at = from;
     for k in keys {
         let Some(r) = all.iter().find(|w| w.0 == at).map(|w| w.1) else { break };
-        // Turned so that "down" is where to go: how far, and how far to the side.
-        let turned = |r: Rect| match k {
-            Key::ArrowDown => (r.y_range(), r.x_range()),
-            Key::ArrowUp => (egui::Rangef::new(-r.max.y, -r.min.y), r.x_range()),
-            Key::ArrowRight => (r.x_range(), r.y_range()),
-            _ => (egui::Rangef::new(-r.max.x, -r.min.x), r.y_range()),
-        };
-        let (go, side) = turned(r);
-        let level = matches!(k, Key::ArrowLeft | Key::ArrowRight);
-        let next = all.iter().filter(|w| w.0 != at).filter_map(|w| {
-            let (g, s) = turned(w.1);
-            if g.min < go.center() || g.center() <= go.center() {
-                return None;
-            }
-            let far = (g.min - go.max).max(0.0);
-            let off = (s.min - side.max).max(side.min - s.max).max(0.0);
-            // Left and right stay in their row, more or less.
-            (!level || off <= 40.0 + far).then_some((far + off * 2.0 + (s.center() - side.center()).abs() * 0.05, w.0))
-        });
-        if let Some((_, id)) = next.min_by(|a, b| a.0.total_cmp(&b.0)) {
-            at = id;
-        }
+        let d = match k { Key::ArrowLeft => Dir::Left, Key::ArrowRight => Dir::Right, Key::ArrowUp => Dir::Up, _ => Dir::Down };
+        at = toward(r, d, all.iter().copied().filter(|w| w.0 != at)).unwrap_or(at);
     }
     if at != from {
         ctx.memory_mut(|m| m.request_focus(at));
         ctx.request_repaint();
     }
+    (at != from).then_some(at)
 }
 
 /// A game in the list, with a small picture.
@@ -812,9 +830,10 @@ fn tile(ui: &mut Ui, p: &Palette, art: &Art, g: &Info, size: egui::Vec2, on: boo
             art.plain(paint, 4, q.translate(vec2(-15.0, 0.0)), seat(4));
             art.plain(paint, 1, q.translate(vec2(17.0, 4.0)), seat(5));
         }
-        _ => (0..9).for_each(|i| {
+        "four" => (0..9).for_each(|i| {
             paint.circle_filled(cell((i % 3) as f32, (i / 3) as f32, 3.0).center(), 9.0, if i % 4 == 0 { seat(0) } else if i % 2 == 0 || i == 7 { seat(1) } else { p.panel });
         }),
+        id => crate::party::sign(paint, id, q, p, fade),
     }
     let text = |y: f32, t: String, f: FontId, c: Color32| {
         let g = ui.painter().layout(t, f, c, r.width() - 14.0);

@@ -6,3 +6,4 @@ pub mod four;
 pub mod small;
 pub mod snakes;
 pub mod sudoku;
+pub mod party;

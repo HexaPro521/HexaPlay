@@ -21,6 +21,8 @@ pub struct Snakes {
     pub all: Vec<Snake>,
     pub food: Vec<(i32, i32)>,
     pub steps: u32,
+    /// No food, and nothing behind them ever goes away, not even that of those who are out.
+    pub trails: bool,
     rng: Rng,
 }
 
@@ -34,7 +36,7 @@ fn go(d: Dir) -> (i32, i32) {
 }
 
 impl Snakes {
-    pub fn new(n: usize, seed: u64) -> Snakes {
+    pub fn new(n: usize, seed: u64, trails: bool) -> Snakes {
         let all = (0..n as i32)
             .map(|i| {
                 // One half on each side, facing the middle.
@@ -44,11 +46,14 @@ impl Snakes {
                 Snake { body, dir: if left { Dir::Right } else { Dir::Left }, next: VecDeque::new(), alive: true, eaten: 0 }
             })
             .collect();
-        let mut s = Snakes { all, food: vec![], steps: 0, rng: Rng::new(seed) };
+        let mut s = Snakes { all, food: vec![], steps: 0, trails, rng: Rng::new(seed) };
         s.feed();
         s
     }
     fn feed(&mut self) {
+        if self.trails {
+            return;
+        }
         let want = 2 + self.all.len() / 2;
         for _ in 0..200 {
             if self.food.len() >= want {
@@ -82,7 +87,7 @@ impl Snakes {
             if let Some(i) = self.food.iter().position(|f| *f == head) {
                 self.food.remove(i);
                 s.eaten += 1;
-            } else {
+            } else if !self.trails {
                 s.body.pop_back();
             }
         }
@@ -90,7 +95,7 @@ impl Snakes {
             .filter(|&i| {
                 let h = self.all[i].body[0];
                 let out = !(0..W).contains(&h.0) || !(0..H).contains(&h.1);
-                self.all[i].alive && (out || self.all.iter().enumerate().any(|(j, o)| o.alive && o.body.iter().skip((i == j) as usize).any(|b| *b == h)))
+                self.all[i].alive && (out || self.all.iter().enumerate().any(|(j, o)| (o.alive || self.trails) && o.body.iter().skip((i == j) as usize).any(|b| *b == h)))
             })
             .collect();
         for i in dead {
@@ -117,7 +122,7 @@ mod tests {
 
     #[test]
     fn the_wall_ends_it_and_the_other_wins() {
-        let mut s = Snakes::new(2, 1);
+        let mut s = Snakes::new(2, 1, false);
         (0..READY).for_each(|_| s.step());
         assert_eq!(s.all[0].body[0], (5, H / 2));
         // Not backwards, then up into the wall.
@@ -132,8 +137,14 @@ mod tests {
         assert_eq!(s.winner(), Some(1));
     }
     #[test]
+    fn trails_stay() {
+        let mut s = Snakes::new(2, 1, true);
+        (0..READY + 6).for_each(|_| s.step());
+        assert_eq!((s.all[0].body.len(), s.food.len()), (10, 0));
+    }
+    #[test]
     fn heads_that_meet_both_lose() {
-        let mut s = Snakes::new(2, 1);
+        let mut s = Snakes::new(2, 1, false);
         s.food.clear();
         for _ in 0..60 {
             s.step();
@@ -144,7 +155,7 @@ mod tests {
     #[test]
     fn everybody_starts_in_the_field() {
         for n in 1..=6 {
-            let s = Snakes::new(n, 3);
+            let s = Snakes::new(n, 3, false);
             let mut all: Vec<_> = s.all.iter().flat_map(|s| s.body.iter().copied()).collect();
             assert!(all.iter().all(|c| (0..W).contains(&c.0) && (0..H).contains(&c.1)));
             all.sort();
