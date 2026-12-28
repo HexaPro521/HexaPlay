@@ -98,3 +98,9 @@ server; to enter a room, they also need its letters.
 
 `..\release.ps1 HexaPlay -For web` and then the other systems make the releases. The rules of chess, four in a row, blocks,
 mines and sudoku come from HexaGames.
+
+## Licence
+
+HexaPlay is free and open source under the [BSD Zero Clause License](LICENSE): use it, change it, share it or sell it, for any
+purpose. Naming the author is welcome, but not needed. Libraries and fonts by other people keep their own licences, which are
+in [THIRD-PARTY.txt](THIRD-PARTY.txt); pass that file on with the app.
