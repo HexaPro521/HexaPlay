@@ -219,7 +219,7 @@ pub const ALL: [Mini; 17] = [
         },
     },
     Mini {
-        id: "quickdraw", name: "Quick draw", about: "Wait for it…", how: "Press the button as soon as it says NOW. Too early costs a point.", goal: Most, secs: 60,
+        id: "quickdraw", name: "High noon", about: "Wait for it…", how: "Press the button as soon as it says NOW. Too early costs a point.", goal: Most, secs: 60,
         start: |w| {
             hall(w, 4, 2.6, 0.6);
             w.s[0] = 70.0 + w.rnd() * 100.0;

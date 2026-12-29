@@ -237,7 +237,7 @@ fn everything_with_a_remote_control() {
     press(&mut t, Key::ArrowRight);
     to(&mut t, &[Key::ArrowUp], "Party with 5 games");
     to(&mut t, &[Key::ArrowDown], "3D games (78)");
-    to(&mut t, &[Key::ArrowDown], "Bumper balls");
+    to(&mut t, &[Key::ArrowDown], "Ball bash");
     shot(&mut t, "tv_choose");
     to(&mut t, &[Key::ArrowUp], "3D games (78)");
     to(&mut t, &[Key::ArrowRight], "Board and puzzle (22)");
@@ -519,7 +519,7 @@ fn players_and_robots() {
     assert!(sees(&a, "1 + 20 = 21 of 32"));
     click(&mut a, "Done");
     a.run_steps(5);
-    begin(&mut a, &mut b, "Bumper balls");
+    begin(&mut a, &mut b, "Ball bash");
     a.run_steps(20);
     shot(&mut a, "counts_game");
 }

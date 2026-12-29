@@ -33,10 +33,10 @@ In 18 games where the button had nothing to do, it punches whoever stands in fro
 coins. Hits shake the picture (and the phone), and there are sounds and music, all computed by the program itself. *Sounds* and
 *Music* can be turned off at the start and in the menu. With "less motion" set in the system, nothing shakes.
 
-- **The last one wins:** Bumper balls, Ice sumo, Falling floor, Colour call, Sweeping bar, Jump rope, Meteor shower, Cannon alley, Hot bomb, Hole in the wall, Tipping plate, Rising lava, Angry bull, Falling chairs, Ghost tag, Laser grid, Rolling log, Storm, Snowball fight, Bomb maze, Tank battle, Six goals, Unlucky plate.
+- **The last one wins:** Ball bash, Ice sumo, Falling floor, Colour call, Sweeping bar, Jump rope, Meteor shower, Cannon alley, Pass the bomb, Hole in the wall, Tipping plate, Rising lava, Angry bull, Falling chairs, Ghost tag, Laser grid, Rolling log, Storm, Snowball fight, Bomb maze, Tank battle, Six goals, Unlucky plate.
 - **The most points:** Coin rain, Paint the floor, Keep the crown, Moving spotlight, Sheep herding, Gem thieves, Whack the mole, Only your colour, Treasure hunt, Football, Pop the balloons, Shooting gallery, Space rocks, Bumper cars, Snowball rolling, Hungry frogs, Dot maze, Duck parade, Skydive, Steal the tail, Cross the road.
 - **Races:** Button sprint, Hurdles, Obstacle run, Tower climb, Downhill slalom, Kart race, Rowing, Red light, green light, Flap, Invisible bridge, Which door?, Maze race, River crossing, High wire, Moon landing, Coconut climb, One or two?.
-- **Skill, timing and memory:** Stop the clock, High striker, One more breath, Copy the dance, Quick draw, Arrow beat, Block tower, Hoops, Gone fishing, How many?, Three cups, Bowling, Archery, Long jump, Curling, Tug of war, Odd one out.
+- **Skill, timing and memory:** Stop the clock, High striker, One more breath, Copy the dance, High noon, Arrow beat, Block tower, Hoops, Gone fishing, How many?, Three cups, Bowling, Archery, Long jump, Curling, Tug of war, Odd one out.
 
 ### 22 board and puzzle games
 

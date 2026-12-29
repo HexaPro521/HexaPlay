@@ -63,7 +63,7 @@ fn shots(w: &mut W, k: i32) -> Vec<(usize, usize, V3)> {
 
 pub const ALL: [Mini; 23] = [
     Mini {
-        id: "bumpers", name: "Bumper balls", about: "Bump the others off", how: "Roll into the others and push them off the edge.", goal: Last, secs: 75,
+        id: "bumpers", name: "Ball bash", about: "Bump the others off", how: "Roll into the others and push them off the edge.", goal: Last, secs: 75,
         start: |w| {
             (w.look, w.r, w.grip, w.speed, w.bounce, w.theme) = (Body::OnBall, 0.8, 0.04, 8.0, 1.1, 4);
             let k = w.big();
@@ -351,7 +351,7 @@ pub const ALL: [Mini; 23] = [
         },
     },
     Mini {
-        id: "hotbomb", name: "Hot bomb", about: "Give it to somebody else", how: "Touch somebody to pass the bomb on, before it goes off.", goal: Last, secs: 90,
+        id: "hotbomb", name: "Pass the bomb", about: "Give it to somebody else", how: "Touch somebody to pass the bomb on, before it goes off.", goal: Last, secs: 90,
         start: |w| {
             (w.floor, w.theme, w.fence) = (Floor::Rect(6.5, 5.5), 6, Some((6.3, 5.3)));
             w.s = [0.0; 8];
