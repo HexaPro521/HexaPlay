@@ -44,6 +44,8 @@ pub struct Device {
     pub search: bool,
     /// A page from a secure website may only talk to secure servers.
     pub secure: bool,
+    /// It can be the server itself. Programs always can, in the browser only the Android app.
+    pub serve: bool,
     /// It has a speaker that may be used.
     pub sound: bool,
 }
@@ -110,6 +112,9 @@ pub struct App {
     can_back: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub relay: Option<crate::relay::Relay>,
+    /// The Android app around this page runs the server.
+    #[cfg(target_arch = "wasm32")]
+    hosts: bool,
     problem: Option<String>,
 }
 
@@ -159,6 +164,8 @@ impl App {
             can_back: false,
             #[cfg(not(target_arch = "wasm32"))]
             relay: None,
+            #[cfg(target_arch = "wasm32")]
+            hosts: false,
             problem: None,
         }
     }
@@ -201,6 +208,29 @@ impl App {
             }
             Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => self.connect(ctx, &format!("127.0.0.1:{port}")),
             Err(e) => self.problem = Some(format!("The server could not start: {e}")),
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn serve(&mut self, ctx: &egui::Context, port: u16) {
+        match crate::web::relay_start(port).as_str() {
+            "" => {
+                self.hosts = true;
+                self.connect(ctx, &format!("127.0.0.1:{port}"));
+            }
+            "busy" => self.connect(ctx, &format!("127.0.0.1:{port}")),
+            e => self.problem = Some(format!("The server could not start: {e}")),
+        }
+    }
+    /// Where others reach the server on this device, and how many devices are connected to it.
+    fn hosting(&self) -> Option<(String, usize)> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.relay.as_ref().map(|r| (crate::relay::lan().map_or(String::new(), |ip| format!("http://{ip}:{}", r.port)), r.people()));
+        #[cfg(target_arch = "wasm32")]
+        {
+            // The notification of the app can stop it too.
+            let n = if self.hosts { usize::try_from(crate::web::relay_people()).ok()? } else { return None };
+            let ip = crate::web::relay_home();
+            Some((if ip.is_empty() { ip } else { format!("http://{ip}:{}", crate::net::PORT) }, n))
         }
     }
 
@@ -681,7 +711,9 @@ impl App {
                 ui.label("Your name");
                 self.input(ui, Field::Name, "Your name", w);
                 ui.add_space(16.0);
-                if self.net.open { self.lobby(ui, w) } else { self.server(ui, p, w) }
+                // Each has names of its own, or a chosen button would stay chosen as another one.
+                let open = self.net.open;
+                ui.push_id(open, |ui| if open { self.lobby(ui, w) } else { self.server(ui, p, w) });
                 if let Some(e) = self.problem.as_ref().or(self.net.error.as_ref()) {
                     ui.add_space(12.0);
                     ui.label(RichText::new(e).color(ui.visuals().warn_fg_color));
@@ -698,19 +730,19 @@ impl App {
         });
     }
     fn serving(&self, ui: &mut Ui, p: &Palette) {
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(r) = &self.relay {
+        if let Some((to, people)) = self.hosting() {
             ui.add_space(16.0);
-            let to = crate::relay::lan().map_or("this computer".into(), |ip| format!("http://{ip}:{}", r.port));
-            ui.label(RichText::new(format!("This computer is the server, for {} at the moment. Keep HexaPlay open.", match r.people() { 1 => "one device".into(), n => format!("{n} devices") })).color(p.dim));
+            ui.label(RichText::new(format!("This device is the server, for {} at the moment. Keep HexaPlay open.", match people { 1 => "one device".into(), n => format!("{n} devices") })).color(p.dim));
+            if to.is_empty() {
+                ui.label("It is not in a network, so nobody else can connect. Join a Wi-Fi, or turn on this phone's hotspot.");
+                return;
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.label("Others in your network open");
                 ui.label(RichText::new(to).font(bold(15.0)).color(p.accent));
                 ui.label("in a browser, or start HexaPlay.");
             });
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = (ui, p);
     }
     fn lobby(&mut self, ui: &mut Ui, w: f32) {
         let make = ui.vertical_centered(|ui| hexa_ui::primary_sized(ui, &PLAY, "New room", vec2(w, 46.0))).inner;
@@ -736,31 +768,29 @@ impl App {
                 {
                     self.relay = None;
                 }
+                #[cfg(target_arch = "wasm32")]
+                if std::mem::take(&mut self.hosts) {
+                    crate::web::relay_stop();
+                }
             }
         });
     }
     fn server(&mut self, ui: &mut Ui, p: &Palette, w: f32) {
         let ctx = ui.ctx().clone();
-        if self.net.busy() || self.search.until > 0.0 {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(if self.net.busy() { "Connecting…" } else { "Looking for a server in your network…" });
-            });
-            ui.add_space(8.0);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
+        if self.device.serve {
             let r = ui.vertical_centered(|ui| hexa_ui::primary_sized(ui, &PLAY, "Be the server", vec2(w, 46.0))).inner;
             self.first(&r);
             if r.clicked() {
                 self.serve(&ctx, crate::net::PORT);
             }
-            ui.label(RichText::new("One computer is the server, the others connect to it. Windows may ask whether to allow this: choose private networks.").small().color(p.dim));
+            ui.label(RichText::new(if cfg!(windows) {
+                "One device is the server, the others connect to it. Windows may ask whether to allow this: choose private networks."
+            } else {
+                "One device is the server, the others connect to it: a computer, a phone or a TV."
+            }).small().color(p.dim));
             ui.add_space(16.0);
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            ui.label(RichText::new("One computer runs HexaPlay and chooses \"Be the server\". Its address is shown there.").color(p.dim));
+        } else {
+            ui.label(RichText::new("One device runs the HexaPlay app and chooses \"Be the server\". Its address is shown there.").color(p.dim));
             ui.add_space(8.0);
         }
         ui.label("Address of the server");
@@ -774,6 +804,13 @@ impl App {
                 self.connect(&ctx, &to);
             }
         });
+        // Below the buttons, so that they do not move when it goes away.
+        if self.net.busy() || self.search.until > 0.0 {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(if self.net.busy() { "Connecting…" } else { "Looking for a server in your network…" });
+            });
+        }
         if self.device.search && self.search.until < 0.0 && !self.net.busy() && ui.button("Search the network again").clicked() {
             self.search.until = ctx.input(|i| i.time) + 4.0;
         }

@@ -15,6 +15,11 @@ extern "C" {
     fn can_search() -> bool;
     fn find_relay(port: u16) -> Option<String>;
     pub fn can_back(on: bool);
+    fn relay_can() -> bool;
+    pub fn relay_start(port: u16) -> String;
+    pub fn relay_stop();
+    pub fn relay_people() -> i32;
+    pub fn relay_home() -> String;
     fn secure() -> bool;
     fn page_server() -> Option<String>;
     fn page_room() -> Option<String>;
@@ -41,7 +46,7 @@ pub fn start() {
             .expect("the page has a canvas");
         let make = |cc: &eframe::CreationContext| {
             let write = Box::new(|t: &str| set_setting("hexaplay", t));
-            let device = Device { tv: is_tv(), server: page_server(), room: page_room(), search: can_search(), secure: secure(), sound: true };
+            let device = Device { tv: is_tv(), server: page_server(), room: page_room(), search: can_search(), secure: secure(), serve: relay_can(), sound: true };
             Ok(Box::new(App::new(&cc.egui_ctx, get_setting("hexaplay").as_deref(), Some(write), Rng::from_time(), device).on(cc)) as Box<dyn eframe::App>)
         };
         match eframe::WebRunner::new().start(canvas, eframe::WebOptions { wgpu_options: crate::gpu::modest(), ..Default::default() }, Box::new(make)).await {

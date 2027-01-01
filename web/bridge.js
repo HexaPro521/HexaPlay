@@ -26,6 +26,12 @@ export const is_tv = () => !!droid?.tv?.();
 export const can_search = () => !!droid?.findRelay;
 // The first call starts looking; a later one has the answer.
 export const find_relay = (port) => droid?.findRelay?.(port) || undefined;
+// The Android app can be the server itself.
+export const relay_can = () => !!droid?.relayCan?.();
+export const relay_start = (port) => droid?.relayStart?.(port) ?? "This device cannot be the server.";
+export const relay_stop = () => droid?.relayStop?.();
+export const relay_people = () => droid?.relayPeople?.() ?? -1;
+export const relay_home = () => droid?.relayHome?.() ?? "";
 export const can_back = (on) => { globalThis.hexaCanBack = on };
 export const secure = () => location.protocol === "https:" && !droid;
 // A page that came from a relay belongs to that relay. The public website has none.

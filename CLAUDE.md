@@ -5,6 +5,8 @@ It is one of the Hexa apps, which look and work alike. `README.md` says what it 
 
 ## Code
 - `relay.rs`: the server. `Hub` knows rooms and people but no games; the rest is the network and the website it hands out.
+- `server/`: the same `relay.rs` as a library for the Android app, so that phones and TVs can be the server; its own crate with its own `Cargo.lock`. `build.ps1` there
+  makes it, `release.ps1 -For android` calls that, and `Relay.java` with `RelayService.java` in `Software\Shared\android` runs it. Test it with `cargo test` in `server`.
 - `net.rs`: the player's side, with reconnecting. `PORT` and `VERSION` are here.
 - `games.rs`: the list of games, and the first six on the screen. `rules/`: the rules; `snakes.rs` and `party.rs` are from here,
   the others are copies from HexaGames.

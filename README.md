@@ -4,7 +4,8 @@ Games to play together, each on their own screen, for Windows, Android phones, A
 
 ## How to play
 
-1. On one computer, start HexaPlay and choose **Be the server**. Allow it for private networks if Windows asks.
+1. On one device, start HexaPlay and choose **Be the server**. That can be a computer, an Android phone or tablet, or an Android TV. Allow it for private networks if Windows asks.
+   A browser cannot be the server, and so neither can an iPhone; they can join.
 2. Choose **New room**. The room has four letters and a code for the camera of a phone.
 3. The others join, in the same network:
    - **Phone, tablet, Mac, anything with a browser:** scan the code, or open the address that is shown.
