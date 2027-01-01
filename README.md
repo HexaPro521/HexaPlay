@@ -35,7 +35,8 @@ On a phone, two buttons under the card before the start (and two boxes in the me
 is always on or has its own button. Turning needs the Android app: browsers only give the sensor to pages with `https`, and the
 page from a server at home has none.
 
-**New map** opens the map builder: drag the points of the road, tap it for more points, ramps and boost strips, and choose the land, the
+**New map** opens the map builder: drag the points of the road, make them higher or lower, tap the road for more points, ramps (five
+sizes) and boosters (strip, gate and jump pad, five speeds), as many as you like, and choose the land, the
 hills, the width and the size, up to 2.4 km across. Everybody in the room gets the map when the race starts. It works with a
 remote control, too. The device that made a map keeps it.
 

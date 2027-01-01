@@ -190,7 +190,7 @@ impl Hub {
                 r.members.iter_mut().filter(|m| m.id == id).for_each(|m| m.play = on);
                 self.tell(&code);
             }
-            "start" if r.leader == id && text.len() < 14 * STEP => {
+            "start" if r.leader == id && text.len() < 24 << 10 => {
                 r.round += 1;
                 r.log.clear();
                 r.start = Some(v["v"].clone());
@@ -399,7 +399,7 @@ fn greet(mut c: TcpStream, port: u16, tx: &Sender<Socket>) {
     };
     let text = String::from_utf8_lossy(&b[..head]).to_string();
     if text.to_ascii_lowercase().contains("upgrade: websocket") {
-        let set = WebSocketConfig::default().max_message_size(Some(16 << 10)).max_frame_size(Some(16 << 10)).max_write_buffer_size(16 << 20);
+        let set = WebSocketConfig::default().max_message_size(Some(32 << 10)).max_frame_size(Some(32 << 10)).max_write_buffer_size(16 << 20);
         if let Ok(ws) = tungstenite::accept_with_config(c, Some(set)) {
             let _ = tx.send(ws);
         }

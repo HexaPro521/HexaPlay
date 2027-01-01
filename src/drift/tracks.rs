@@ -3,9 +3,104 @@
 use super::rules::{ROOM, Track};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+use std::sync::Arc;
 
 /// The names of the biomes. The first six are those of the rolling rock.
 pub const BIOMES: [&str; 12] = ["Meadow", "Autumn forest", "Desert", "Snow", "Jungle", "Volcano", "Cherry blossom", "Savanna", "Night", "Red planet", "Swamp", "Beach"];
+
+/// Something that is put on the road: where, as a part of the whole way, how large or fast it is from 0, and what kind it is.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Saved", into = "(f32, u8, u8)")]
+pub struct Put {
+    pub at: f32,
+    pub size: u8,
+    pub kind: u8,
+}
+/// Maps from before sizes only know the place.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Saved {
+    Old(f32),
+    New(f32, u8, u8),
+}
+impl From<Saved> for Put {
+    fn from(s: Saved) -> Put {
+        match s {
+            Saved::Old(at) => at.into(),
+            Saved::New(at, size, kind) => Put { at, size, kind },
+        }
+    }
+}
+impl From<f32> for Put {
+    fn from(at: f32) -> Put {
+        Put { at, size: 1, kind: 0 }
+    }
+}
+impl From<Put> for (f32, u8, u8) {
+    fn from(p: Put) -> (f32, u8, u8) {
+        (p.at, p.size, p.kind)
+    }
+}
+/// What gives a boost: a strip on the road, a gate over all of it, and a pad that throws a car up.
+pub const BOOSTERS: [&str; 3] = ["Strip", "Gate", "Jump"];
+
+/// How much higher the land is because the road goes up there. Only for the eyes.
+#[derive(Debug)]
+pub struct Lift {
+    from: [f32; 2],
+    wide: usize,
+    all: Vec<f32>,
+}
+impl Lift {
+    const CELL: f32 = 8.0;
+    /// So far beside the road, the land is as it was.
+    const FAR: f32 = 110.0;
+    pub fn new(t: &Track) -> Option<Arc<Lift>> {
+        if t.up.iter().all(|u| *u == 0.0) {
+            return None;
+        }
+        let edge = |j: usize, f: fn(f32, f32) -> f32| t.at.iter().map(|a| a[j]).reduce(f).unwrap_or(0.0);
+        let from = [0, 1].map(|j| edge(j, f32::min) - Lift::FAR - Lift::CELL);
+        let size = [0, 1].map(|j| ((edge(j, f32::max) + Lift::FAR + Lift::CELL - from[j]) / Lift::CELL) as usize + 2);
+        let (wide, n) = (size[0], size[0] * size[1]);
+        // The sum of heights, of their weights, and the largest weight.
+        let mut sum = vec![[0.0f32; 3]; n];
+        let reach = (Lift::FAR / Lift::CELL) as i32;
+        for (a, up) in t.at.iter().zip(&t.up).step_by(3) {
+            let c = [0, 1].map(|j| ((a[j] - from[j]) / Lift::CELL).round() as i32);
+            for z in (c[1] - reach).max(0)..=(c[1] + reach).min(size[1] as i32 - 1) {
+                for x in (c[0] - reach).max(0)..=(c[0] + reach).min(wide as i32 - 1) {
+                    let d = (from[0] + x as f32 * Lift::CELL - a[0]).powi(2) + (from[1] + z as f32 * Lift::CELL - a[1]).powi(2);
+                    let w = 1.0 / ((d + 9.0) * (d + 9.0));
+                    let s = &mut sum[z as usize * wide + x as usize];
+                    *s = [s[0] + w * up, s[1] + w, s[2].max(w)];
+                }
+            }
+        }
+        let all = sum
+            .iter()
+            .map(|s| {
+                if s[1] == 0.0 {
+                    return 0.0;
+                }
+                let d = (1.0 / s[2].sqrt() - 9.0).max(0.0).sqrt();
+                let k = ((Lift::FAR - d) / (Lift::FAR - 20.0)).clamp(0.0, 1.0);
+                s[0] / s[1] * k * k * (3.0 - 2.0 * k)
+            })
+            .collect();
+        Some(Arc::new(Lift { from, wide, all }))
+    }
+    pub fn at(&self, x: f32, z: f32) -> f32 {
+        let (x, z) = ((x - self.from[0]) / Lift::CELL, (z - self.from[1]) / Lift::CELL);
+        let (i, k) = (x.floor(), z.floor());
+        if i < 0.0 || k < 0.0 || i as usize + 1 >= self.wide || (k as usize + 2) * self.wide > self.all.len() {
+            return 0.0;
+        }
+        let (u, v, n) = (x - i, z - k, k as usize * self.wide + i as usize);
+        let row = |n: usize| self.all[n] + (self.all[n + 1] - self.all[n]) * u;
+        row(n) + (row(n + self.wide) - row(n)) * v
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Level {
@@ -19,21 +114,28 @@ pub struct Level {
     /// In tens of metres, round and round. The start is at the first one, towards the second.
     pub way: Cow<'static, [(f32, f32)]>,
     /// Where the ramps are, as parts of the whole way. Without this, they go where the road is straight.
-    pub ramps: Option<Vec<f32>>,
+    pub ramps: Option<Vec<Put>>,
     /// The same for the strips that give a boost.
-    pub pads: Option<Vec<f32>>,
+    pub pads: Option<Vec<Put>>,
+    /// How high the road is at each point of `way`, in metres. Empty where it is flat.
+    pub ups: Vec<f32>,
+    /// The land that belongs to it, once the race has begun.
+    pub lift: Option<Arc<Lift>>,
 }
 impl Level {
     /// The same track the other way round.
     pub fn back(&self) -> Level {
         let mut way = self.way.to_vec();
         way[1..].reverse();
-        let turn = |v: &Option<Vec<f32>>| v.as_ref().map(|v| v.iter().rev().map(|r| (1.0 - r).rem_euclid(1.0)).collect());
-        Level { way: way.into(), ramps: turn(&self.ramps), pads: turn(&self.pads), ..self.clone() }
+        let mut ups = self.ups.clone();
+        ups.resize(way.len(), 0.0);
+        ups[1..].reverse();
+        let turn = |v: &Option<Vec<Put>>| v.as_ref().map(|v| v.iter().rev().map(|r| Put { at: (1.0 - r.at).rem_euclid(1.0), ..*r }).collect());
+        Level { way: way.into(), ramps: turn(&self.ramps), pads: turn(&self.pads), ups, ..self.clone() }
     }
 }
 const fn level(name: &'static str, biome: usize, half: f32, hills: f32, grip: f32, way: &'static [(f32, f32)]) -> Level {
-    Level { name: Cow::Borrowed(name), biome, half, hills, grip, way: Cow::Borrowed(way), ramps: None, pads: None }
+    Level { name: Cow::Borrowed(name), biome, half, hills, grip, way: Cow::Borrowed(way), ramps: None, pads: None, ups: Vec::new(), lift: None }
 }
 /// The leader sends the number of a track, so raise `net::VERSION` when they change.
 pub static LEVELS: [Level; 24] = [
@@ -78,19 +180,27 @@ pub struct OwnMap {
     /// So far from the middle a point can be, in tens of metres.
     pub size: f32,
     pub way: Vec<(f32, f32)>,
-    pub ramps: Vec<f32>,
-    pub boosts: Vec<f32>,
+    /// How high each point is. Those that are missing are at 0.
+    pub ups: Vec<f32>,
+    pub ramps: Vec<Put>,
+    pub boosts: Vec<Put>,
 }
 impl Default for OwnMap {
     fn default() -> OwnMap {
         let way = vec![(-10.0, -6.0), (-10.0, 6.0), (-3.0, 13.0), (7.0, 11.0), (11.0, 1.0), (5.0, -10.0), (-5.0, -13.0)];
-        OwnMap { id: 0, name: "My track".into(), biome: 0, half: 7.0, hills: 6.0, size: EDGE, way, ramps: vec![], boosts: vec![] }
+        OwnMap { id: 0, name: "My track".into(), biome: 0, half: 7.0, hills: 6.0, size: EDGE, way, ups: vec![], ramps: vec![], boosts: vec![] }
     }
 }
 /// The size of a map at first, and all that there are.
 pub const EDGE: f32 = 28.0;
 pub const SIZES: [(&str, f32); 5] = [("Small", 16.0), ("Normal", EDGE), ("Large", 50.0), ("Huge", 80.0), ("Giant", 120.0)];
 pub const POINTS: std::ops::RangeInclusive<usize> = 4..=80;
+/// So high and so low the road can go, in metres.
+pub const HIGH: f32 = 40.0;
+/// The steepest that a road can be.
+const STEEP: f32 = 0.6;
+/// Nobody sets that many by hand. It keeps nonsense from files out.
+pub const MANY: usize = 1000;
 impl OwnMap {
     /// Whether all in it makes sense, for maps from a file.
     pub fn whole(&self) -> bool {
@@ -100,8 +210,46 @@ impl OwnMap {
             && self.biome < BIOMES.len()
             && (5.0..=10.0).contains(&self.half)
             && (0.0..=16.0).contains(&self.hills)
-            && [&self.ramps, &self.boosts].iter().all(|v| v.len() <= 30 && v.iter().all(|r| (0.0..1.0).contains(r)))
+            && [&self.ramps, &self.boosts].iter().all(|v| v.len() <= MANY && v.iter().all(|r| (0.0..1.0).contains(&r.at) && r.size < 5 && (r.kind as usize) < BOOSTERS.len()))
+            && self.ups.len() <= self.way.len()
+            && self.ups.iter().all(|u| u.abs() <= HIGH)
             && self.name.chars().count() <= 40
+    }
+    /// How high a point is.
+    pub fn up(&self, i: usize) -> f32 {
+        self.ups.get(i).copied().unwrap_or(0.0)
+    }
+    pub fn set_up(&mut self, i: usize, up: f32) {
+        self.ups.resize(self.way.len(), 0.0);
+        self.ups[i] = up.clamp(-HIGH, HIGH);
+    }
+    /// A new point of the road, before the one that is there now.
+    pub fn insert(&mut self, i: usize, at: (f32, f32), up: f32) {
+        self.ups.resize(self.way.len(), 0.0);
+        self.ups.insert(i, up.round().clamp(-HIGH, HIGH));
+        self.way.insert(i, at);
+    }
+    pub fn remove(&mut self, i: usize) {
+        self.ups.resize(self.way.len(), 0.0);
+        self.ups.remove(i);
+        self.way.remove(i);
+    }
+    /// Sets a ramp or a booster, makes the one that is there like the new one, or takes it away when it is so already.
+    /// `close` is a part of the whole way.
+    pub fn put(list: &mut Vec<Put>, new: Put, close: f32) {
+        let far = |p: &Put| {
+            let d = (p.at - new.at).abs();
+            d.min(1.0 - d)
+        };
+        match (0..list.len()).min_by(|a, b| far(&list[*a]).total_cmp(&far(&list[*b]))).filter(|i| far(&list[*i]) < close) {
+            Some(i) if (list[i].size, list[i].kind) == (new.size, new.kind) => drop(list.remove(i)),
+            Some(i) => list[i] = Put { at: list[i].at, ..new },
+            None if list.len() < MANY => {
+                list.push(new);
+                list.sort_by(|a, b| a.at.total_cmp(&b.at));
+            }
+            None => {}
+        }
     }
     /// The whole road becomes as much longer or shorter as the map.
     pub fn resize(&mut self, size: f32) {
@@ -110,7 +258,7 @@ impl OwnMap {
         self.size = size;
     }
     pub fn level(&self) -> Level {
-        Level { name: self.name.clone().into(), biome: self.biome, half: self.half, hills: self.hills, grip: GRIP[self.biome], way: self.way.clone().into(), ramps: Some(self.ramps.clone()), pads: Some(self.boosts.clone()) }
+        Level { name: self.name.clone().into(), biome: self.biome, half: self.half, hills: self.hills, grip: GRIP[self.biome], way: self.way.clone().into(), ramps: Some(self.ramps.clone()), pads: Some(self.boosts.clone()), ups: self.ups.clone(), lift: None }
     }
     /// The points of the road that are too sharp or too close to another part, and what is wrong in words.
     pub fn trouble(&self, t: &Track) -> (Vec<usize>, Option<&'static str>) {
@@ -129,17 +277,20 @@ impl OwnMap {
                 })
             })
             .collect();
+        let steep: Vec<usize> = (0..n).filter(|i| t.slope(*i).abs() > STEEP).collect();
         let said = if !close.is_empty() {
             Some("The road comes too close to itself. Move the red parts away from each other.")
         } else if !sharp.is_empty() {
             Some("A curve is too sharp. Make the red part wider.")
+        } else if !steep.is_empty() {
+            Some("The road is too steep. Move the red points apart, or change how high they are.")
         // Not "shorter than": without any length it is no number at all.
         } else if !(t.long() >= 300.0) {
             Some("The track is too short. Move the points apart.")
         } else {
             None
         };
-        ([close, sharp].concat(), said)
+        ([close, sharp, steep].concat(), said)
     }
 }
 
@@ -153,17 +304,22 @@ pub struct Pack {
     pub w: Vec<i32>,
     pub r: Vec<i32>,
     pub o: Vec<i32>,
+    /// How high the points are, in tenths of a metre.
+    #[serde(default)]
+    pub u: Vec<i32>,
 }
 impl Pack {
     pub fn of(m: &OwnMap) -> Pack {
         let whole = |v: f32| (v * 100.0).round() as i32;
-        let part = |v: &[f32]| v.iter().map(|r| ((r * 10_000.0).round() as i32).clamp(0, 9999)).collect();
-        Pack { n: m.name.chars().take(16).collect(), b: m.biome, h: [m.half, m.hills, m.size].map(whole), w: m.way.iter().flat_map(|w| [whole(w.0), whole(w.1)]).collect(), r: part(&m.ramps), o: part(&m.boosts) }
+        // One number for the place, the kind and the size.
+        let part = |v: &[Put]| v.iter().map(|r| ((r.at * 10_000.0).round() as i32).clamp(0, 9999) * 100 + r.kind as i32 * 10 + r.size as i32).collect();
+        let u = if m.ups.iter().all(|u| *u == 0.0) { vec![] } else { m.ups.iter().map(|u| (u * 10.0).round() as i32).collect() };
+        Pack { n: m.name.chars().take(16).collect(), b: m.biome, h: [m.half, m.hills, m.size].map(whole), w: m.way.iter().flat_map(|w| [whole(w.0), whole(w.1)]).collect(), r: part(&m.ramps), o: part(&m.boosts), u }
     }
     pub fn map(&self, id: u32) -> OwnMap {
         let v = |x: i32| x as f32 / 100.0;
-        let part = |p: &[i32]| p.iter().map(|r| *r as f32 / 10_000.0).collect();
-        OwnMap { id, name: self.n.clone(), biome: self.b, half: v(self.h[0]), hills: v(self.h[1]), size: v(self.h[2]), way: self.w.chunks_exact(2).map(|w| (v(w[0]), v(w[1]))).collect(), ramps: part(&self.r), boosts: part(&self.o) }
+        let part = |p: &[i32]| p.iter().map(|r| Put { at: r.div_euclid(100) as f32 / 10_000.0, size: (r.rem_euclid(100) % 10) as u8, kind: (r.rem_euclid(100) / 10) as u8 }).collect();
+        OwnMap { id, name: self.n.clone(), biome: self.b, half: v(self.h[0]), hills: v(self.h[1]), size: v(self.h[2]), way: self.w.chunks_exact(2).map(|w| (v(w[0]), v(w[1]))).collect(), ups: self.u.iter().map(|u| *u as f32 / 10.0).collect(), ramps: part(&self.r), boosts: part(&self.o) }
     }
     /// The track, if one can drive on it. Others may send anything.
     pub fn level(&self) -> Option<Level> {

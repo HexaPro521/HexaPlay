@@ -4,7 +4,7 @@
 
 use super::art::{self as art, HAZE, fbm, hash, noise, smooth};
 use super::tools::{Ball, Draw, Eye, LOOKS, Looks, PLAIN, Rgb, SUN, Side, Turn, V, between, block, color, haze, inside, light, rim, side, sized, tint, wild};
-use super::rules::{Car, Kind, PAD, RAMP, ROOM, Race, Ramp, Thing, Track, right};
+use super::rules::{Car, Kind, PAD, ROOM, Race, Ramp, Thing, Track, right};
 use super::tracks::Level;
 use eframe::egui::{Color32, ColorImage, Context, Mesh, Painter, Pos2, Rect, Shape, TextureHandle, TextureOptions, TextureWrapMode, Vec2, epaint::Vertex, pos2, vec2};
 
@@ -21,7 +21,7 @@ const NEAR: f32 = 1.6;
 
 /// How high the ground is.
 pub fn height(l: &Level, x: f32, z: f32) -> f32 {
-    l.hills * 2.0 * (fbm(x / 120.0 + 31.0, z / 120.0 + 7.0, 0, 2, 900 + l.biome as u32) - 0.5)
+    l.hills * 2.0 * (fbm(x / 120.0 + 31.0, z / 120.0 + 7.0, 0, 2, 900 + l.biome as u32) - 0.5) + l.lift.as_ref().map_or(0.0, |g| g.at(x, z))
 }
 fn normal(l: &Level, x: f32, z: f32) -> V {
     let d = 1.0;
@@ -299,6 +299,8 @@ enum Item<'a> {
     Bit(&'a Bit),
     Puff(&'a Puff),
     Gate,
+    /// A gate that gives a boost.
+    Arch(&'a Ramp),
     Ramp(&'a Ramp, usize),
     Thing(&'a Thing),
 }
@@ -343,12 +345,19 @@ fn road() -> ColorImage {
     });
     ColorImage::new([256, 256], px.collect())
 }
+/// What the boosters look like, for each speed.
+const GLOWS: [Rgb; 5] = [[0.3, 0.55, 0.62], [0.1, 0.85, 1.0], [0.16, 0.36, 1.3], [0.75, 0.22, 1.25], [1.3, 0.12, 0.42]];
+const JUMPER: Rgb = [0.25, 1.1, 0.3];
+/// So many pieces a ramp is drawn in.
+fn pieces(r: &Ramp) -> usize {
+    (r.form()[0] / 3.0).round() as usize
+}
 /// A place on a ramp: `u` along it, `x` from its left to its right, and `y` from the ground to its top.
 fn on_ramp(t: &Track, l: &Level, r: &Ramp, u: f32, x: f32, y: f32) -> V {
-    let (p, d) = t.spot(r.s + u * RAMP[0]);
-    let (q, w) = (right(d), r.side + x * RAMP[2]);
+    let (p, d) = t.spot(r.s + u * r.form()[0]);
+    let (q, w) = (right(d), r.side + x * r.form()[2]);
     let at = [p[0] + q[0] * w, p[1] + q[1] * w];
-    V(at[0], height(l, at[0], at[1]) + 0.02 + u * RAMP[1] * y, at[1])
+    V(at[0], height(l, at[0], at[1]) + 0.02 + u * r.form()[1] * y, at[1])
 }
 fn shaded(s: &[Side], c: Rgb) -> Vec<Side> {
     let mut all = s.to_vec();
@@ -445,10 +454,12 @@ impl View {
         let (s, k) = yaw.sin_cos();
         let (x, z) = (c.at[0] - s * back, c.at[1] - k * back);
         let here = height(l, c.at[0], c.at[1]);
-        let at = V(x, height(l, x, z).max(here - 0.6) + 2.5 + c.up * 0.75, z);
+        // On high jumps it flies along.
+        let more = (c.up - 2.5).max(0.0);
+        let at = V(x, height(l, x, z).max(here - 0.6) + 2.5 + (c.up - more) * 0.75 + more * 0.95, z);
         // With more speed it sees more to the sides.
         let wide = 1.0 - (c.speed() / 52.0).clamp(0.0, 1.0) * 0.14;
-        let to = V(c.at[0] + s * 7.0, here * 0.4 + height(l, c.at[0] + s * 14.0, c.at[1] + k * 14.0) * 0.6 + 1.15 + c.up * 0.5, c.at[1] + k * 7.0);
+        let to = V(c.at[0] + s * 7.0, here * 0.4 + height(l, c.at[0] + s * 14.0, c.at[1] + k * 14.0) * 0.6 + 1.15 + (c.up - more) * 0.5 + more * 0.92, c.at[1] + k * 7.0);
         Eye::to(at, to, (r.width() * 1.3).min(r.height() * 0.98) * wide, r.center() - vec2(0.0, r.height() * 0.04) + shake)
     }
 
@@ -598,6 +609,12 @@ impl View {
             if d < -12.0 || d > sight * 0.8 {
                 continue;
             }
+            if pad.kind == 1 {
+                if d > NEAR {
+                    items.push((d, Item::Arch(pad)));
+                }
+                continue;
+            }
             // Three arrows that glow on a dark plate.
             let at = |u: f32, x: f32, c: Rgb, a: f32| {
                 let (p, dir) = t.spot(pad.s + u * PAD[0]);
@@ -606,9 +623,10 @@ impl View {
             };
             for k in 0..3 {
                 let (u, v) = (k as f32 / 3.0, (k + 1) as f32 / 3.0);
-                let dark = [0.04, 0.06, 0.1];
+                let dark = if pad.kind == 2 { [0.03, 0.16, 0.05] } else { [0.04, 0.06, 0.1] };
                 strips.lay(Layer::Mark, [at(u, -1.0, dark, 0.8), at(v, -1.0, dark, 0.8), at(v, 1.0, dark, 0.8), at(u, 1.0, dark, 0.8)]);
-                let glow = [0.1, 0.85, 1.0];
+                // On a pad that throws up, green ones in the middle.
+                let glow = if pad.kind == 2 && k == 1 { JUMPER } else { GLOWS[pad.size] };
                 for s in [-1.0f32, 1.0] {
                     strips.lay(Layer::Mark, [at(u + 0.19, 0.0, glow, 0.95), at(u + 0.31, 0.0, glow, 0.95), at(u + 0.15, 0.85 * s, glow, 0.95), at(u + 0.03, 0.85 * s, glow, 0.95)]);
                 }
@@ -620,10 +638,11 @@ impl View {
             if d < -12.0 || d > sight * 0.9 {
                 continue;
             }
-            // In three pieces, so that a car on it comes after the piece under it.
-            for k in 0..3 {
+            // In pieces, so that a car on it comes after the piece under it.
+            let n = pieces(ramp);
+            for k in 0..n {
                 let near = (0..4).map(|c| {
-                    let p = on_ramp(t, l, ramp, (k + c / 2) as f32 / 3.0, (c % 2) as f32 * 2.0 - 1.0, 0.0);
+                    let p = on_ramp(t, l, ramp, (k + c / 2) as f32 / n as f32, (c % 2) as f32 * 2.0 - 1.0, 0.0);
                     strips.deep(p)
                 });
                 let d = near.fold(f32::MAX, f32::min);
@@ -845,6 +864,26 @@ impl View {
                 }
                 draw.built(&s, foot(p, 0.0), turn, false, a);
             }
+            Item::Arch(r) => {
+                let (p, dir) = t.spot(r.s);
+                let w = l.half + 0.9;
+                let (mut s, glow) = (vec![], GLOWS[r.size]);
+                // Two posts and a beam, with arrows that point ahead.
+                for x in [-w, w] {
+                    block(&mut s, V(x - 0.35, -1.0, -0.35), V(x + 0.35, 5.0, 0.35), art::WHITE, 0.01, [0.16, 0.17, 0.2]);
+                    block(&mut s, V(x - 0.4, 0.4, -0.4), V(x + 0.4, 4.6, -0.3), art::WHITE, 0.01, glow);
+                }
+                block(&mut s, V(-w - 0.35, 5.0, -0.35), V(w + 0.35, 6.2, 0.35), art::WHITE, 0.01, [0.16, 0.17, 0.2]);
+                for i in 0..r.size + 1 {
+                    let x = (i as f32 - r.size as f32 / 2.0) * 1.9;
+                    for j in 0..4 {
+                        let y = 5.2 + j as f32 * 0.2;
+                        let out = 0.62 - j as f32 * 0.17;
+                        block(&mut s, V(x - out, y, -0.42), V(x + out, y + 0.19, -0.34), art::WHITE, 0.01, glow);
+                    }
+                }
+                draw.built(&s, foot(p, 0.0), Turn::yaw(dir[0].atan2(dir[1])), false, a);
+            }
             Item::Car(i) => {
                 // One looks through cars that come between the eye and the own one.
                 let c = &race.cars[i];
@@ -854,7 +893,8 @@ impl View {
             }
             Item::Bit(b) => draw.sprite(b.at, b.size, b.size, art::PUFF, b.age * 9.0, color(b.own, (4.0 * (1.0 - b.age / Bit::LASTS)).clamp(0.0, 1.0))),
             Item::Ramp(ramp, k) => {
-                let (u, w) = (k as f32 / 3.0, (k + 1) as f32 / 3.0);
+                let n = pieces(ramp) as f32;
+                let (u, w) = (k as f32 / n, (k + 1) as f32 / n);
                 let at = |u: f32, x: f32, y: f32| on_ramp(t, l, ramp, u, x, y);
                 let white = inside(art::WHITE, 0.5, 0.5);
                 let mut plate = |q: [V; 4], c: Rgb| {
@@ -865,7 +905,7 @@ impl View {
                 };
                 let steel = [0.34, 0.36, 0.4];
                 // What is farther away first: the back, the far side, the near side, the top.
-                if k == 2 {
+                if k + 1 == n as usize {
                     plate([at(1.0, -1.0, 1.0), at(1.0, 1.0, 1.0), at(1.0, 1.0, -0.1), at(1.0, -1.0, -0.1)], steel);
                 }
                 let out = at(0.5, 1.0, 0.0) - at(0.5, -1.0, 0.0);
@@ -873,14 +913,14 @@ impl View {
                 for x in [first, -first] {
                     plate([at(u, x, 1.0), at(w, x, 1.0), at(w, x, -0.1), at(u, x, -0.1)], steel);
                 }
-                // Six planks with yellow arrows that show the way up.
+                // Two planks with yellow arrows that show the way up.
                 for i in 0..2 {
-                    let (u0, u1) = (u + i as f32 / 6.0, u + (i + 1) as f32 / 6.0);
+                    let (u0, u1) = (u + i as f32 / (2.0 * n), u + (i + 1) as f32 / (2.0 * n));
                     plate([at(u0, -1.0, 1.0), at(u1, -1.0, 1.0), at(u1, 1.0, 1.0), at(u0, 1.0, 1.0)], if i == 0 { [0.2, 0.22, 0.26] } else { [0.26, 0.28, 0.32] });
                 }
-                let (u0, u1) = (u + 0.06, u + 0.2);
+                let (u0, u1) = (u + 0.18 / n, u + 0.6 / n);
                 for s in [-1.0f32, 1.0] {
-                    plate([at(u1, 0.0, 1.01), at(u1 + 0.1, 0.0, 1.01), at(u0 + 0.1, 0.72 * s, 1.01), at(u0, 0.72 * s, 1.01)], [1.1, 0.78, 0.06]);
+                    plate([at(u1, 0.0, 1.01), at(u1 + 0.3 / n, 0.0, 1.01), at(u0 + 0.3 / n, 0.72 * s, 1.01), at(u0, 0.72 * s, 1.01)], [1.1, 0.78, 0.06]);
                     plate([at(u, 0.9 * s, 1.01), at(w, 0.9 * s, 1.01), at(w, s, 1.01), at(u, s, 1.01)], if k % 2 == 0 { [1.0, 0.12, 0.08] } else { [0.95; 3] });
                 }
             }

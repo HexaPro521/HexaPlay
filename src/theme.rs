@@ -81,6 +81,11 @@ pub const ROAD: Color32 = hex(0x4A4A54);
 /// The two boosts of the drift race.
 pub const RACE_SMALL: Color32 = hex(0x6CC4F2);
 pub const RACE_LARGE: Color32 = hex(0xF29A2E);
+/// On a map: gates that give a boost, and pads that throw a car up.
+pub const RACE_GATE: Color32 = hex(0xE86FC0);
+pub const RACE_JUMP: Color32 = hex(0x6FD66B);
+/// On a map, where the road is low.
+pub const RACE_LOW: Color32 = hex(0x2F5FC4);
 pub const PINK: Color32 = hex(0xF48FB8);
 /// Colours that are called by name.
 pub const CALLED: [(Color32, &str); 5] = [(RED, "RED"), (BLUE, "BLUE"), (GOLD, "YELLOW"), (GREEN, "GREEN"), (VIOLET, "VIOLET")];

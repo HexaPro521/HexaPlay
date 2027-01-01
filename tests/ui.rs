@@ -664,6 +664,7 @@ fn a_map_of_their_own() {
     click(&mut a, "Undo");
     assert!((a.state().save.maps[0].way[4].0 - 11.0).abs() < 0.1);
     click(&mut a, "Ramps");
+    click(&mut a, "5");
     let tap = |h: &mut H, p| {
         h.hover_at(p);
         h.step();
@@ -673,7 +674,14 @@ fn a_map_of_their_own() {
         h.run_steps(3);
     };
     tap(&mut a, at((-10.0, 0.0)));
-    assert_eq!(a.state().save.maps[0].ramps.len(), 1);
+    assert!(a.state().save.maps[0].ramps.len() == 1 && a.state().save.maps[0].ramps[0].size == 4);
+    shot(&mut a, "map_ramps");
+    click(&mut a, "Boosts");
+    click(&mut a, "Strip");
+    click(&mut a, "Gate");
+    tap(&mut a, at((11.0, 1.0)));
+    assert!(a.state().save.maps[0].boosts.len() == 1 && a.state().save.maps[0].boosts[0].kind == 2);
+    shot(&mut a, "map_boosts");
     for l in ["Meadow", "Autumn forest", "Size: Normal"] {
         click(&mut a, l);
     }

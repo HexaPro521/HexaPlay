@@ -708,7 +708,7 @@ mod tests {
     /// An own map: what is sent is what is driven, and short enough for the relay even with many names.
     #[test]
     fn own_maps_for_everybody() {
-        let mut m = Pack::of(&OwnMap { ramps: vec![0.13337], boosts: vec![0.4], hills: 3.3333, biome: 7, ..OwnMap::default() }).map(0);
+        let mut m = Pack::of(&OwnMap { ramps: vec![0.13337.into()], boosts: vec![tracks::Put { at: 0.4, size: 4, kind: 1 }], ups: vec![0.0, 12.34, -8.0], hills: 3.3333, biome: 7, ..OwnMap::default() }).map(0);
         let p = Pack::of(&m);
         assert!(m.whole() && p.map(0) == m && p.level().is_some());
         let sent: Pack = serde_json::from_str(&json!(p).to_string()).unwrap();
@@ -728,15 +728,15 @@ mod tests {
             assert!(Pack::of(&m).level().is_some(), "{size}");
         }
         // Nonsense from a stranger is another track, not a crash.
-        for (k, v) in [("w", json!([1, 2, 3])), ("w", json!([])), ("b", json!(99)), ("h", json!([700, 600, 2_000_000_000])), ("r", json!([-5])), ("w", json!(vec![0; 40]))] {
+        for (k, v) in [("w", json!([1, 2, 3])), ("w", json!([])), ("b", json!(99)), ("h", json!([700, 600, 2_000_000_000])), ("r", json!([-5])), ("r", json!([7])), ("o", json!([30])), ("u", json!([9000])), ("u", json!(vec![0; 99])), ("w", json!(vec![0; 40]))] {
             let mut bad = json!(p);
             bad[k] = v;
             let bad: Pack = serde_json::from_value(bad).unwrap();
             assert!(bad.level().is_none());
             drop(make(Pick::default(), Some(&bad), 1, None, Level::Easy, 1));
         }
-        let long = Pack::of(&OwnMap { size: 120.0, way: vec![(-119.99, -119.99); 80], ramps: vec![0.99; 30], boosts: vec![0.99; 30], ..m });
-        assert!(json!(long).to_string().len() < 2200);
+        let long = Pack::of(&OwnMap { size: 120.0, way: vec![(-119.99, -119.99); 80], ups: vec![-39.9; 80], ramps: vec![0.99.into(); tracks::MANY], boosts: vec![0.99.into(); tracks::MANY], ..m });
+        assert!(json!(long).to_string().len() < 17_000);
     }
     /// Steps and keys from players decide, and nothing else. Nonsense from a stranger changes nothing.
     #[test]
