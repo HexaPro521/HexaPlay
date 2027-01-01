@@ -2,6 +2,7 @@
 
 use crate::arena::world::Level;
 use crate::art::Art;
+use crate::drift;
 use crate::games::{self, Cx, Info, Table, bold};
 use crate::net::{Net, News};
 use crate::rng::Rng;
@@ -25,6 +26,8 @@ pub struct Save {
     pub most: Option<usize>,
     pub robots: Option<usize>,
     pub level: Level,
+    /// The last drift race.
+    pub race: drift::Pick,
 }
 /// What this device is.
 #[derive(Clone, Debug, Default)]
@@ -52,6 +55,8 @@ struct Start {
     robots: Option<usize>,
     #[serde(default)]
     level: Level,
+    #[serde(default)]
+    race: Option<drift::Pick>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -83,6 +88,11 @@ pub struct App {
     ear: Ear,
     /// The window for the number of players and robots.
     counts: bool,
+    /// The window for the drift race, with the track it shows.
+    racing: bool,
+    way: Option<(usize, drift::Line)>,
+    /// A picture of that race for the list.
+    photo: egui::TextureHandle,
     /// The field that the letters on the screen write into, for remote controls.
     typing: Option<Field>,
     search: Search,
@@ -128,6 +138,9 @@ impl App {
             sound: Sound::new(speaker),
             ear: Ear::default(),
             counts: false,
+            racing: false,
+            way: None,
+            photo: ctx.load_texture("driftrace", egui::ColorImage::from_rgb([252, 150], include_bytes!("../assets/driftrace.rgb")), egui::TextureOptions::LINEAR),
             typing: None,
             search: Search { until: -1.0, ..Default::default() },
             qr: None,
@@ -215,12 +228,16 @@ impl App {
         for n in all {
             match n {
                 News::Start(v, log) => {
-                    (self.over_at, self.menu, self.counts, self.game, self.steps) = (None, false, false, None, 0);
+                    (self.over_at, self.menu, self.counts, self.racing, self.game, self.steps) = (None, false, false, false, None, 0);
                     let Ok(s) = serde_json::from_value::<Start>(v) else { continue };
                     if s.names.len() != s.seats.len() {
                         continue;
                     }
-                    let Some(mut t) = games::make(&s.game, s.seats.len(), s.robots, s.level, s.seed) else { continue };
+                    let n = s.seats.len();
+                    let Some(mut t) = games::make(&s.game, n, s.robots, s.level, s.seed) else { continue };
+                    if let Some(p) = s.race.filter(|_| s.game == drift::ID) {
+                        t = drift::make(p, n, s.robots, s.level, s.seed);
+                    }
                     log.iter().for_each(|(who, v)| t.apply(s.seats.iter().position(|i| i == who), v, -9.0));
                     self.game = Some((s, t));
                 }
@@ -271,7 +288,7 @@ impl App {
         // The board games have no robots.
         let robots = self.save.robots.filter(|_| g.most == theme::MOST).map(|r| r.min(theme::MOST - who.len()));
         if who.len() >= g.least {
-            let s = Start { game: g.id.into(), seats: who.iter().map(|m| m.id).collect(), names: who.into_iter().map(|m| m.name).collect(), seed: self.rng.next() >> 12, robots, level: self.save.level };
+            let s = Start { game: g.id.into(), seats: who.iter().map(|m| m.id).collect(), names: who.into_iter().map(|m| m.name).collect(), seed: self.rng.next() >> 12, robots, level: self.save.level, race: (g.id == drift::ID).then_some(self.save.race) };
             self.net.start(json!(s));
         }
     }
@@ -353,11 +370,88 @@ impl App {
             ui.memory_mut(|m| m.focused().into_iter().for_each(|f| m.surrender_focus(f)));
         }
     }
+    /// Which track, how many laps and what else, before a drift race.
+    fn race(&mut self, ui: &mut Ui, p: &Palette) {
+        use drift::{rules::LAPS, tracks::LEVELS};
+        let n = LEVELS.len();
+        self.save.race.track = self.save.race.track.min(n - 1);
+        let high = ui.ctx().content_rect().height();
+        let m = Modal::new(Id::unique("race")).show(ui.ctx(), |ui| {
+            ui.set_width(316.0);
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            let mut go = None;
+            let s = self.save.race;
+            ui.label(RichText::new("Drift race").font(bold(20.0)));
+            let way = self.way.take().filter(|w| w.0 == s.track).unwrap_or_else(|| (s.track, drift::line(s.track)));
+            let size = if high < 600.0 { 84.0 } else { 150.0 };
+            let (r, _) = ui.allocate_exact_size(vec2(316.0, size), Sense::hover());
+            ui.painter().rect_filled(r, 10.0, drift::ground(s.track).lerp_to_gamma(Color32::BLACK, 0.35));
+            let line = way.1.0.iter().map(|q| r.center() + *q * (size - 22.0)).collect();
+            ui.painter().add(egui::Shape::closed_line(line, Stroke::new(4.0, Color32::WHITE)));
+            ui.label(RichText::new(format!("{}. {}", s.track + 1, LEVELS[s.track].name)).font(bold(17.0)).color(p.accent));
+            ui.label(RichText::new(drift::about(s.track, way.1.1)).color(p.dim));
+            self.way = Some(way);
+            let s = &mut self.save.race;
+            ui.horizontal(|ui| {
+                if ui.add_sized([100.0, 40.0], Button::new("Previous")).clicked() {
+                    s.track = (s.track + n - 1) % n;
+                }
+                if ui.add_sized([100.0, 40.0], Button::new("Next")).clicked() {
+                    s.track = (s.track + 1) % n;
+                }
+                if ui.add_sized([100.0, 40.0], Button::new("Any track")).clicked() {
+                    s.track = (s.track + 1 + self.rng.below(n - 1)) % n;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add_sized([100.0, 40.0], egui::Label::new(RichText::new(format!("{} lap{}", s.laps, if s.laps == 1 { "" } else { "s" })).font(bold(16.0))));
+                if ui.add_sized([100.0, 40.0], Button::new("Fewer laps")).clicked() {
+                    s.laps = (s.laps - 1).max(1);
+                }
+                if ui.add_sized([100.0, 40.0], Button::new("More laps")).clicked() {
+                    s.laps = (s.laps + 1).min(LAPS);
+                }
+            });
+            let all: [(&str, &mut bool); 6] = [("Drifting", &mut s.drift), ("Boost strips", &mut s.pads), ("Obstacles", &mut s.things), ("Crashes", &mut s.crash), ("Rain", &mut s.rain), ("Other way", &mut s.back)];
+            ui.spacing_mut().item_spacing.y = 6.0;
+            egui::Grid::new("race options").spacing(vec2(8.0, 6.0)).show(ui, |ui| {
+                for (i, (name, on)) in all.into_iter().enumerate() {
+                    let b = Button::selectable(*on, name).frame_when_inactive(true);
+                    if ui.add_sized([100.0, 36.0], b).clicked() {
+                        *on = !*on;
+                    }
+                    if i % 3 == 2 {
+                        ui.end_row();
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                let r = hexa_ui::primary_sized(ui, &PLAY, "Start", vec2(208.0, 42.0));
+                self.first(&r);
+                if r.clicked() {
+                    go = Some(true);
+                }
+                if ui.add_sized([100.0, 42.0], Button::new("Back")).clicked() {
+                    go = Some(false);
+                }
+            });
+            go
+        });
+        let go = if m.should_close() { Some(false) } else { m.inner };
+        if let Some(go) = go {
+            self.racing = false;
+            self.store();
+            ui.memory_mut(|m| m.focused().into_iter().for_each(|f| m.surrender_focus(f)));
+            if go && let Some(g) = games::info(drift::ID) {
+                self.begin(g);
+            }
+        }
+    }
     /// With a remote control, or once an arrow key is used, something has to be chosen first.
     fn first(&self, r: &Response) {
         let arrow = r.ctx.input(|i| [Key::ArrowDown, Key::ArrowUp, Key::ArrowLeft, Key::ArrowRight].iter().any(|k| i.key_pressed(*k)));
         // Under a popup nothing gets chosen, or the arrows would never reach the popup.
-        let under = (self.menu || self.counts || r.ctx.memory(|m| m.top_modal_layer().is_some())) && r.layer_id.order == Order::Background;
+        let under = (self.menu || self.counts || self.racing || r.ctx.memory(|m| m.top_modal_layer().is_some())) && r.layer_id.order == Order::Background;
         if (self.device.tv || arrow) && !under && unchosen(r) {
             r.request_focus();
         }
@@ -436,6 +530,10 @@ impl App {
         self.counts &= self.game.is_none() && self.net.room.as_ref().is_some_and(|r| r.leads());
         if self.counts {
             self.counting(ui, &p);
+        }
+        self.racing &= self.game.is_none() && self.net.room.as_ref().is_some_and(|r| r.leads());
+        if self.racing {
+            self.race(ui, &p);
         }
         if self.typing.is_some() {
             self.letters(ui, &p);
@@ -713,6 +811,9 @@ impl App {
                     }
                     if ui.add_sized([110.0, high], Button::new("By lot")).on_hover_text("One 3D game").clicked() {
                         let k = app.rng.below(games::all().len() - games::FLAT.len());
+                        if games::all()[k].id == drift::ID {
+                            app.save.race.track = app.rng.below(drift::tracks::LEVELS.len());
+                        }
                         app.begin(&games::all()[k]);
                     }
                 });
@@ -747,7 +848,7 @@ impl App {
             egui::Grid::new(("games", app.flat)).spacing(vec2(10.0, 10.0)).show(ui, |ui| {
                 for (i, g) in shown.iter().enumerate() {
                     let on = room.leads() && ready >= g.least;
-                    let r = tile(ui, p, &app.art, g, vec2(w, 168.0), on, app.view.as_ref().filter(|_| !app.flat).map(|v| v.have(1 + i)));
+                    let r = tile(ui, p, &app.art, g, vec2(w, 168.0), on, if g.id == drift::ID { Some(Some(app.photo.id())) } else { app.view.as_ref().filter(|_| !app.flat).map(|v| v.have(1 + i)) });
                     // Pictures are made when they are first seen, one at a time.
                     if !app.flat && !drawn && ui.is_rect_visible(r.rect) && let Some(v) = &mut app.view && v.have(1 + i).is_none() && let Some(m) = crate::arena::find(g.id) {
                         drawn = true;
@@ -759,7 +860,7 @@ impl App {
                     }
                     if on && r.clicked() {
                         ui.memory_mut(|m| m.surrender_focus(r.id));
-                        app.begin(g);
+                        if g.id == drift::ID { app.racing = true } else { app.begin(g) }
                     }
                     if i % cols == cols - 1 {
                         ui.end_row();

@@ -1,6 +1,6 @@
 # HexaPlay
 
-HexaPlay is 100 games (78 of them in 3D) for several people over a relay server, for Windows, Android, Android TV and the browser, written in Rust with egui/eframe.
+HexaPlay is 101 games (79 of them in 3D) for several people over a relay server, for Windows, Android, Android TV and the browser, written in Rust with egui/eframe.
 It is one of the Hexa apps, which look and work alike. `README.md` says what it can do.
 
 ## Code
@@ -14,6 +14,10 @@ It is one of the Hexa apps, which look and work alike. `README.md` says what it 
   sends the stick and button. A new game shows up in the list by itself; change the counts in its tests and here.
 - `arena/feel.rs`: sparks, shaking, squashing, large words, and when which sound is played. It compares the world before and after
   a step and must never change it. `sound.rs` computes all sounds and tunes and plays them (cpal, or `web/bridge.js`); tests are silent.
+- `drift/`: the drift race from HexaGames, for several players. `rules.rs` and `tracks.rs` are changed copies of its `rules_race.rs` and
+  `rules_tracks.rs`, `tools.rs`, `art.rs` and `view.rs` of its drawing; so a change there has to be made here too. Two steps of 1/60 s
+  for each beat. Its choices are `Pick`, which goes along in `Start`. Like in `arena/`, the rules use no sine of the system: `turned`,
+  `angle` and `fade` stand in for it. It is not part of the parties. `assets/driftrace.rgb` is its picture in the list (252 x 150).
 - `party.rs`: the board that the other games share, and their looks. A new game of turns needs `Play` (rules), `Look` (size, cells,
   drawing), a line in `make`, `sign` and `games::ALL`, and its name in the `party_` tests. Keys, touch and TV then work by themselves.
 - `ui.rs`: finding a server, the room, the frame around a game. `web.rs` with `web/bridge.js`: the browser and Android.

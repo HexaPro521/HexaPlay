@@ -6,11 +6,11 @@ pub const RATE: u32 = 22_050;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Sfx {
-    Count, Go, Coin, Bad, Bump, Punch, Jump, Land, Pop, Out, Lose, Fin, Win, End, Call, Tick, Click,
+    Count, Go, Coin, Bad, Bump, Punch, Jump, Land, Pop, Out, Lose, Fin, Win, End, Call, Tick, Click, Skid, Boost,
     /// One of the tunes, to be repeated.
     Tune(u8),
 }
-pub const ALL: [Sfx; 17] = [Sfx::Count, Sfx::Go, Sfx::Coin, Sfx::Bad, Sfx::Bump, Sfx::Punch, Sfx::Jump, Sfx::Land, Sfx::Pop, Sfx::Out, Sfx::Lose, Sfx::Fin, Sfx::Win, Sfx::End, Sfx::Call, Sfx::Tick, Sfx::Click];
+pub const ALL: [Sfx; 19] = [Sfx::Count, Sfx::Go, Sfx::Coin, Sfx::Bad, Sfx::Bump, Sfx::Punch, Sfx::Jump, Sfx::Land, Sfx::Pop, Sfx::Out, Sfx::Lose, Sfx::Fin, Sfx::Win, Sfx::End, Sfx::Call, Sfx::Tick, Sfx::Click, Sfx::Skid, Sfx::Boost];
 pub const TUNES: u8 = 3;
 
 /// What a game wants to be heard and felt.
@@ -121,6 +121,19 @@ pub fn make(s: Sfx) -> Vec<f32> {
             t.tone(0.0, 0.22, (240.0, 55.0), Sine, 1.0);
             t.hiss(0.0, 0.07, (0.3, 0.9), 1.4);
             t.level(0.85)
+        }
+        Sfx::Skid => {
+            let mut t = Tape::new(0.26);
+            t.tone(0.0, 0.25, (980.0, 880.0), Triangle, 0.5);
+            t.tone(0.02, 0.2, (1240.0, 1130.0), Sine, 0.3);
+            t.hiss(0.0, 0.25, (0.4, 0.6), 0.8);
+            t.level(0.35)
+        }
+        Sfx::Boost => {
+            let mut t = Tape::new(0.6);
+            t.hiss(0.0, 0.58, (0.95, 0.4), 1.2);
+            t.tone(0.0, 0.5, (140.0, 520.0), Triangle, 0.6);
+            t.level(0.55)
         }
         Sfx::Punch => {
             let mut t = Tape::new(0.18);

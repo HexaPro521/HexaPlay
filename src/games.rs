@@ -44,11 +44,13 @@ pub const FLAT: [Info; 22] = [
     Info { id: "flood", name: "Colour flood", about: "Grow by changing colour", how: "Choose a colour to take the fields next to yours.", least: 2, most: 2 },
     Info { id: "noughts", name: "Noughts and crosses", about: "Three in a row", how: "Three of yours in a line win.", least: 2, most: 2 },
 ];
+const RACE: Info = Info { id: crate::drift::ID, name: "Drift race", about: "Drift on 24 tracks", how: "Arrows steer, down brakes. Hold the button in a curve to drift, then let go for a boost.", least: 1, most: theme::MOST };
 /// All games: those in 3D first.
 pub fn all() -> &'static [Info] {
     static ALL: std::sync::OnceLock<Vec<Info>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
-        let mut v: Vec<Info> = crate::arena::all().map(|m| Info { id: m.id, name: m.name, about: m.about, how: m.how, least: 1, most: theme::MOST }).collect();
+        let mut v = vec![RACE];
+        v.extend(crate::arena::all().map(|m| Info { id: m.id, name: m.name, about: m.about, how: m.how, least: 1, most: theme::MOST }));
         v.extend(FLAT);
         v
     })
@@ -117,6 +119,7 @@ pub fn make(id: &str, n: usize, robots: Option<usize>, level: Level, seed: u64) 
         "mines" => Box::new(Hunt { field: Field::new(16, 12, 32), owner: vec![None; 16 * 12], points: vec![0; n], rng: Rng::new(seed), mark: false, at: None, ask: false, last: String::new() }),
         "sudoku" => Box::new(Together::new(n, seed)),
         "chess" => Box::new(Chess { all: vec![chess::Board::default()], moves: vec![], gave_up: None, pick: None, promote: None, moved: -9.0, at: None }),
+        crate::drift::ID => crate::drift::make(Default::default(), n, robots, level, seed),
         "four" => Box::new(Four { game: four::Four::default(), at: -9.0, key: None }),
         _ => return crate::arena::make(id, n, robots, level, seed).or_else(|| crate::party::make(id, n, seed)),
     })

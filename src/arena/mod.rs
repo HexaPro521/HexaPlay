@@ -485,7 +485,7 @@ impl Arena {
     }
 }
 /// Text that can be read on any picture.
-fn put(ui: &Ui, at: Pos2, a: Align2, t: &str, size: f32, c: Color32) -> Rect {
+pub fn put(ui: &Ui, at: Pos2, a: Align2, t: &str, size: f32, c: Color32) -> Rect {
     let p = ui.painter();
     for d in [vec2(1.5, 1.5), vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(-1.0, -1.0)] {
         p.text(at + d * (size / 24.0).max(0.8), a, t, bold(size), Color32::from_black_alpha(170));
@@ -748,7 +748,7 @@ impl Arena {
     }
 }
 /// Places, names and what they got.
-fn list(ui: &Ui, area: Rect, cx: &Cx, title: &str, lines: Vec<(usize, usize, String)>) {
+pub fn list(ui: &Ui, area: Rect, cx: &Cx, title: &str, lines: Vec<(usize, usize, String)>) {
     let mut lines = lines;
     let least = if cx.tv { 30.0 } else { 20.0 };
     let row = if cx.tv { 44.0 } else { 34.0f32.min(area.height() / 9.0) };
@@ -796,12 +796,12 @@ mod tests {
     #[test]
     fn a_hundred_games_with_names_of_their_own() {
         assert_eq!(all().count(), 78);
-        assert_eq!(crate::games::all().len(), 100);
+        assert_eq!(crate::games::all().len(), 101);
         for f in [|g: &crate::games::Info| g.id, |g: &crate::games::Info| g.name] {
             let mut v: Vec<_> = crate::games::all().iter().map(f).collect();
             v.sort();
             v.dedup();
-            assert_eq!(v.len(), 100);
+            assert_eq!(v.len(), 101);
         }
     }
     /// Robots play every game to its end; there is somebody who wins, and not always the same one.

@@ -236,10 +236,12 @@ fn everything_with_a_remote_control() {
     };
     press(&mut t, Key::ArrowRight);
     to(&mut t, &[Key::ArrowUp], "Party with 5 games");
-    to(&mut t, &[Key::ArrowDown], "3D games (78)");
-    to(&mut t, &[Key::ArrowDown], "Ball bash");
+    to(&mut t, &[Key::ArrowDown], "3D games (79)");
+    to(&mut t, &[Key::ArrowDown], "Drift race");
+    to(&mut t, &[Key::ArrowRight], "Ball bash");
     shot(&mut t, "tv_choose");
-    to(&mut t, &[Key::ArrowUp], "3D games (78)");
+    to(&mut t, &[Key::ArrowLeft], "Drift race");
+    to(&mut t, &[Key::ArrowUp], "3D games (79)");
     to(&mut t, &[Key::ArrowRight], "Board and puzzle (22)");
     press(&mut t, Key::Enter);
     // The list moves along.
@@ -263,7 +265,7 @@ fn everything_with_a_remote_control() {
     press(&mut t, Key::Escape);
     t.run_steps(4);
     assert!(sees(&t, "Leave the room"));
-    assert!(games::all().len() == 100);
+    assert!(games::all().len() == 101);
 }
 
 /// A popup takes the selection, wherever that was, and keeps it: nothing under it can be reached.
@@ -327,6 +329,8 @@ fn party(list: &[&str]) {
             }
             until(&mut [&mut a, &mut b, &mut tv], "a step", |_| true);
             steps = a.state().steps();
+            // No faster than people: the relay leaves out what is more than 60 messages a second.
+            std::thread::sleep(Duration::from_millis(25));
             if round == 30 || a.state().game_over() && round < 30 {
                 (0..12).for_each(|_| [&mut a, &mut b, &mut tv].into_iter().for_each(|h| h.step()));
                 shot(&mut a, &format!("party_{id}"));
@@ -522,4 +526,100 @@ fn players_and_robots() {
     begin(&mut a, &mut b, "Ball bash");
     a.run_steps(20);
     shot(&mut a, "counts_game");
+}
+
+/// A race on a computer and a phone, with a television that watches: the same on all three. Pictures of all that can be seen.
+#[test]
+fn drift_race_together() {
+    use eframe::egui::{Event, Modifiers, TouchDeviceId, TouchId, TouchPhase, pos2};
+    let r = Relay::start(0).unwrap();
+    let (mut a, mut b) = two(&r);
+    let mut tv = player("TV", 5, (960.0, 540.0), true);
+    connect(&mut tv, &r);
+    let code = a.state().net.room.as_ref().unwrap().code.clone();
+    tv.state_mut().net.join(&code, "TV", false);
+    until(&mut [&mut a, &mut b, &mut tv], "the TV", |x| members(x[0]) == 3);
+    a.state_mut().save.robots = Some(10);
+    shot(&mut a, "drift_list");
+    click(&mut a, "Drift race");
+    a.run_steps(6);
+    for l in ["Next", "Next", "Obstacles", "Fewer laps", "Fewer laps"] {
+        click(&mut a, l);
+    }
+    a.run_steps(4);
+    shot(&mut a, "drift_choose");
+    assert!(sees(&a, "3. Dune run") && sees(&a, "1 lap"));
+    click(&mut a, "Start");
+    until(&mut [&mut a, &mut b, &mut tv], "the race", |x| x.iter().all(|h| h.query_by_label("I play").is_none() && sees(h, "Dune run: 1 lap")));
+    let key = |h: &mut H, key: Key, pressed: bool| h.event(Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE });
+    let touch = |h: &mut H, id, phase, x: f32, y: f32| h.event(Event::Touch { device_id: TouchDeviceId(1), id: TouchId(id), phase, pos: pos2(x, y), force: None });
+    let (mut same, mut shots, t) = (0, 0, Instant::now());
+    while t.elapsed() < Duration::from_secs(19) {
+        std::thread::sleep(Duration::from_millis(15));
+        [&mut a, &mut b, &mut tv].into_iter().for_each(|h| h.step());
+        for h in [&b, &tv] {
+            if h.state().steps() == a.state().steps() && a.state().steps() > 0 {
+                assert_eq!(h.state().sum(), a.state().sum(), "after {} steps", a.state().steps());
+                same += 1;
+            }
+        }
+        let now = t.elapsed().as_secs_f32();
+        let next = [1.0, 2.0, 13.0, 15.0, 17.5].iter().filter(|s| now > **s).count();
+        if next > shots {
+            shots = next;
+            match next {
+                1 => key(&mut a, Key::ArrowRight, true),
+                2 => key(&mut a, Key::ArrowRight, false),
+                4 => {
+                    key(&mut a, Key::ArrowRight, true);
+                    key(&mut a, Key::Space, true);
+                    touch(&mut b, 1, TouchPhase::Start, 60.0, 785.0);
+                    touch(&mut b, 2, TouchPhase::Start, 335.0, 785.0);
+                }
+                _ => {}
+            }
+            shot(&mut a, &format!("drift_{next}"));
+            shot(&mut b, &format!("drift_{next}_phone"));
+            shot(&mut tv, &format!("drift_{next}_tv"));
+        }
+    }
+    // Nobody has to press anything to drive.
+    println!("{same} times at the same step of {}", a.state().steps());
+    assert!(same > 20 && a.state().steps() > 200);
+    key(&mut a, Key::ArrowRight, false);
+    key(&mut a, Key::Space, false);
+    a.state_mut().net.stop();
+    until(&mut [&mut a, &mut b, &mut tv], "the room", |x| x.iter().all(|h| h.query_by_label("I play").is_some()));
+}
+/// The track is chosen with a remote control.
+#[test]
+fn drift_race_with_a_remote_control() {
+    let r = Relay::start(0).unwrap();
+    let mut t = player("TV", 5, (960.0, 540.0), true);
+    connect(&mut t, &r);
+    click(&mut t, "New room");
+    until(&mut [&mut t], "the room", |x| members(x[0]) == 1);
+    if t.state().net.room.as_ref().unwrap().me().is_some_and(|m| !m.play) {
+        t.state_mut().net.play(true);
+        until(&mut [&mut t], "playing", |x| x[0].state().net.room.as_ref().unwrap().me().unwrap().play);
+    }
+    click(&mut t, "Drift race");
+    t.run_steps(4);
+    let press = |t: &mut H, all: &[Key]| all.iter().for_each(|k| { t.key_press(*k); t.run_steps(3) });
+    assert!(t.get_by_label("Start").is_focused());
+    shot(&mut t, "drift_choose_tv");
+    // Up over the six switches and the laps to the tracks.
+    press(&mut t, &[Key::ArrowUp, Key::ArrowUp, Key::ArrowUp, Key::ArrowUp]);
+    assert!(["Previous", "Next", "Any track"].iter().any(|l| t.get_by_label(l).is_focused()), "not at the tracks");
+    while !t.get_by_label("Next").is_focused() {
+        let way = if t.get_by_label("Previous").is_focused() { Key::ArrowRight } else { Key::ArrowLeft };
+        press(&mut t, &[way]);
+    }
+    press(&mut t, &[Key::Enter]);
+    assert!(sees(&t, "2. Golden woods"));
+    press(&mut t, &[Key::ArrowDown, Key::ArrowDown, Key::ArrowDown, Key::ArrowDown]);
+    assert!(t.get_by_label("Start").is_focused() || t.get_by_label("Back").is_focused());
+    while !t.get_by_label("Start").is_focused() { press(&mut t, &[Key::ArrowLeft]) }
+    press(&mut t, &[Key::Enter]);
+    until(&mut [&mut t], "the race", |x| sees(x[0], "Golden woods: 3 laps"));
 }

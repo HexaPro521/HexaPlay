@@ -32,6 +32,26 @@ fn harness(size: (f32, f32)) -> Harness<'static, Show> {
         Show { art: Art::new(&cc.egui_ctx), view: cc.wgpu_render_state.as_ref().map(Renderer::new), table: arena::make("coins", 2, None, Level::Normal, 1).unwrap(), now: 0.0, heard: vec![], music: 0 }
     })
 }
+/// The drift race in every biome, in the rain, with many, and its end.
+#[test]
+fn drift_race_pictures() {
+    use hexaplay::drift::{self, Pick};
+    let mut h = harness((640.0, 400.0));
+    let rain = Pick { rain: true, things: true, laps: 1, ..Pick::default() };
+    for (name, track, pick, robots, steps) in [("meadow", 0, rain, 30, 430), ("snow", 3, rain, 8, 480), ("night", 12, Pick::default(), 20, 500), ("giant", 23, Pick::default(), 6, 700), ("end", 10, rain, 9, 1900)] {
+        let mut t = drift::make(Pick { track, ..pick }, 2, Some(robots), Level::Mixed, 4);
+        t.apply(None, &json!({"away": 1}), 0.0);
+        if name == "end" { t.apply(None, &json!({"away": 0}), 0.0) }
+        (0..steps).for_each(|_| t.apply(None, &json!({"t": 1}), 0.0));
+        assert_eq!(t.over(), name == "end", "{name}");
+        h.state_mut().table = t;
+        h.state_mut().now += 1.0;
+        h.run_steps(3);
+        let d = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("shots").join("3d");
+        std::fs::create_dir_all(&d).unwrap();
+        h.render().unwrap().save(d.join(format!("drift-{name}.png"))).unwrap();
+    }
+}
 /// Draws the game after so many steps; the picture must not be empty.
 fn shot(h: &mut Harness<'static, Show>, id: &str, steps: i32, name: &str) {
     crowd(h, id, None, steps, name);

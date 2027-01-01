@@ -11,7 +11,23 @@ Games to play together, each on their own screen, for Windows, Android phones, A
    - **Android app, Android TV, Windows app:** start HexaPlay. It finds the server by itself; type the four letters.
 4. Whoever leads the room chooses a game. A TV only shows the game, until its **I play** is switched on.
 
-## 100 games
+## 101 games
+
+### Drift race, for 1 to 32 players
+
+The race from HexaGames, against each other: 24 tracks from 900 m to 7 km, in meadows, deserts, snow, at night and on the red planet.
+Whoever leads the room chooses the track, the laps (1 to 10), and whether there are drifting, boost strips, obstacles, crashes and rain,
+or the track the other way round. Robots fill the free places.
+
+The gas is always on, and a car gets faster each second until it turns. Before the start, left and right choose one of four cars.
+
+| | Steer | Drift | Brake |
+|---|---|---|---|
+| Computer | left and right, or A and D | hold space in a curve, let go for a boost | down, or S |
+| Phone | the two arrows on the screen | **Drift** | **Brake** |
+| TV | left and right on the remote | hold OK | down |
+
+Who is faster can knock others aside, with a boost even off their wheels. Once the first player is through, the others have 40 seconds.
 
 **Party:** 5 or 10 of the 3D games by lot. Places give 10, 7, 5, 3, 2 or 1 points, and the most points win. With more
 than six in a game, the points go down evenly from 13 for the first place to 0 for the last.

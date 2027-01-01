@@ -78,6 +78,9 @@ pub const COAL: Color32 = hex(0x2A2A31);
 pub const STONE: Color32 = hex(0x8C8C98);
 pub const WOOD: Color32 = hex(0xA8713F);
 pub const ROAD: Color32 = hex(0x4A4A54);
+/// The two boosts of the drift race.
+pub const RACE_SMALL: Color32 = hex(0x6CC4F2);
+pub const RACE_LARGE: Color32 = hex(0xF29A2E);
 pub const PINK: Color32 = hex(0xF48FB8);
 /// Colours that are called by name.
 pub const CALLED: [(Color32, &str); 5] = [(RED, "RED"), (BLUE, "BLUE"), (GOLD, "YELLOW"), (GREEN, "GREEN"), (VIOLET, "VIOLET")];
