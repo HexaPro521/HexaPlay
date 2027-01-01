@@ -564,7 +564,7 @@ impl View {
                 }
             }
         }
-        for (i, c) in race.cars.iter().enumerate() {
+        for (i, c) in race.cars.iter().enumerate().filter(|(i, c)| *i == race.me || !c.gone()) {
             let d = strips.deep(V(c.at[0], 0.0, c.at[1]));
             let aside = (V(c.at[0], 0.0, c.at[1]) - eye.at).dot(strips.side).abs();
             if d < NEAR || d > sight || aside > r.width() / 2.0 / eye.zoom * 1.1 * d + 6.0 {

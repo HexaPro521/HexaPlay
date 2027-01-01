@@ -22,18 +22,20 @@ pub enum Level {
     #[default]
     Normal,
     Hard,
+    Extreme,
     /// Some of each.
     Mixed,
 }
 impl Level {
-    pub const ALL: [Level; 4] = [Level::Easy, Level::Normal, Level::Hard, Level::Mixed];
-    /// From 0 to 1; `x` from 0 to a half makes them differ.
+    pub const ALL: [Level; 5] = [Level::Easy, Level::Normal, Level::Hard, Level::Extreme, Level::Mixed];
+    /// From 0 to 1, and a little more for the best; `x` from 0 to a half makes them differ.
     fn skill(self, x: f32, rng: &mut Rng) -> f32 {
         match self {
             Level::Easy => x * 0.4,
             Level::Normal => 0.35 + x,
             Level::Hard => 0.88 + x * 0.24,
-            Level::Mixed => Level::ALL[rng.below(3)].skill(x, rng),
+            Level::Extreme => 1.06 + x * 0.16,
+            Level::Mixed => Level::ALL[rng.below(4)].skill(x, rng),
         }
     }
 }

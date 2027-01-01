@@ -28,6 +28,9 @@ The gas is always on, and a car gets faster each second until it turns. Before t
 | Phone, turning | turn the phone like a steering wheel | **Drift** | **Brake** |
 | TV | left and right on the remote | hold OK | down |
 
+*Crash = out*: who crashes is out of the race, and the last one on the road wins. *Only slide*: crashed cars spin and slide
+instead of turning over, and take every car they hit with them.
+
 On a phone, two buttons under the card before the start (and two boxes in the menu) choose the way to steer, and whether the gas
 is always on or has its own button. Turning needs the Android app: browsers only give the sensor to pages with `https`, and the
 page from a server at home has none.
@@ -46,7 +49,7 @@ than six in a game, the points go down evenly from 13 for the first place to 0 f
 Everybody plays at the same time. **Players and robots** in the room sets how many people play at the most and how many robots
 join, up to 32 together; people who find no place watch. On *Automatic*, robots fill the places up to four (six if there are more
 than four). A robot goes on for somebody who leaves.
-The robots are *easy*, *normal*, *hard* or *mixed*. Every game explains itself before it starts. They need only a stick and one button:
+The robots are *easy*, *normal*, *hard*, *extreme* or *mixed*. Every game explains itself before it starts. They need only a stick and one button:
 
 | | Stick | Button |
 |---|---|---|

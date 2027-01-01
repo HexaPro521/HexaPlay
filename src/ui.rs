@@ -359,9 +359,10 @@ impl App {
             }
             ui.label("How good the robots are");
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.spacing_mut().button_padding.x = 2.0;
                 for l in Level::ALL {
-                    let b = ui.add_sized([70.0, 42.0], Button::selectable(self.save.level == l, format!("{l:?}")).frame_when_inactive(true));
+                    let b = ui.add_sized([56.0, 42.0], Button::selectable(self.save.level == l, format!("{l:?}")).frame_when_inactive(true));
                     if b.clicked() {
                         self.save.level = l;
                     }
@@ -433,12 +434,15 @@ impl App {
                     s.laps = (s.laps + 1).min(LAPS);
                 }
             });
-            let all: [(&str, &mut bool); 6] = [("Drifting", &mut s.drift), ("Boost strips", &mut s.pads), ("Obstacles", &mut s.things), ("Crashes", &mut s.crash), ("Rain", &mut s.rain), ("Other way", &mut s.back)];
+            let crash = s.crash;
+            let all: [(&str, &mut bool); 8] = [("Drifting", &mut s.drift), ("Boost strips", &mut s.pads), ("Obstacles", &mut s.things), ("Crashes", &mut s.crash), ("Crash = out", &mut s.once), ("Only slide", &mut s.slide), ("Rain", &mut s.rain), ("Other way", &mut s.back)];
             ui.spacing_mut().item_spacing.y = 6.0;
             egui::Grid::new("race options").spacing(vec2(8.0, 6.0)).show(ui, |ui| {
                 for (i, (name, on)) in all.into_iter().enumerate() {
-                    let b = Button::selectable(*on, name).frame_when_inactive(true);
-                    if ui.add_sized([100.0, 36.0], b).clicked() {
+                    // Two of them say what a crash does.
+                    let can = crash || !(4..6).contains(&i);
+                    let b = Button::selectable(*on && can, name).frame_when_inactive(true);
+                    if ui.add_enabled_ui(can, |ui| ui.add_sized([100.0, 36.0], b)).inner.clicked() {
                         *on = !*on;
                     }
                     if i % 3 == 2 {

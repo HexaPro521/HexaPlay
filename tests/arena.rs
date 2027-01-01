@@ -38,8 +38,8 @@ fn drift_race_pictures() {
     use hexaplay::drift::{self, Pick};
     let mut h = harness((640.0, 400.0));
     let rain = Pick { rain: true, things: true, laps: 1, ..Pick::default() };
-    for (name, track, pick, robots, steps) in [("meadow", 0, rain, 30, 430), ("snow", 3, rain, 8, 480), ("night", 12, Pick::default(), 20, 500), ("giant", 23, Pick::default(), 6, 700), ("end", 10, rain, 9, 1900)] {
-        let mut t = drift::make(Pick { track, ..pick }, None, 2, Some(robots), Level::Mixed, 4);
+    for (name, track, pick, robots, steps) in [("meadow", 0, rain, 30, 430), ("snow", 3, rain, 8, 480), ("night", 12, Pick::default(), 20, 500), ("giant", 23, Pick::default(), 6, 700), ("end", 10, rain, 9, 1900), ("slides", 7, Pick { once: true, slide: true, things: true, laps: 1, ..Pick::default() }, 30, 560)] {
+        let mut t = drift::make(Pick { track, ..pick }, None, 2, Some(robots), if name == "slides" { Level::Extreme } else { Level::Mixed }, 4);
         t.apply(None, &json!({"away": 1}), 0.0);
         if name == "end" { t.apply(None, &json!({"away": 0}), 0.0) }
         (0..steps).for_each(|_| t.apply(None, &json!({"t": 1}), 0.0));
@@ -179,4 +179,35 @@ fn alive_coins_and_races() {
     use hexaplay::sound::Sfx::*;
     alive("coins", 2, &[140, 300, 500, 900, 1480, 1500, 1520], &[Count, Go, Coin, Tick]);
     alive("hurdles", 2, &[200, 300, 400, 460, 500], &[Jump, Land, Fin]);
+}
+
+/// Who is out sees somebody who still drives.
+#[test]
+fn out_of_the_drift_race() {
+    use hexaplay::drift::{self, Pick};
+    let mut h = harness((390.0, 760.0));
+    let names = ["Ann".to_string(), "Bob".to_string()];
+    let mut found = false;
+    for seed in 0..40 {
+        let mut t = drift::make(Pick { track: seed as usize % 20, once: true, slide: true, things: true, ..Pick::default() }, None, 2, Some(30), Level::Extreme, seed);
+        let out = |t: &dyn Table| t.line(&names, Some(0)).starts_with("You are out");
+        let way = 6 + seed as i64 % 2;
+        for k in 0..2400 {
+            // Left and right over the road, until something is in the way.
+            if k % 25 == 0 { t.apply(Some(0), &json!(68 + if k % 50 == 0 { way } else { 16 - way }), 0.0) }
+            t.apply(None, &json!({"t": 1}), 0.0);
+            if t.over() || out(&*t) { break }
+        }
+        println!("{seed}: {} {}", t.over(), t.line(&names, Some(0)));
+        if t.over() || !out(&*t) { continue }
+        (0..60).for_each(|_| t.apply(None, &json!({"t": 1}), 0.0));
+        if t.over() { continue }
+        h.state_mut().table = t;
+        h.state_mut().now += 1.0;
+        h.run_steps(4);
+        h.render().unwrap().save(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("shots").join("3d").join("drift-out.png")).unwrap();
+        found = true;
+        break;
+    }
+    assert!(found);
 }

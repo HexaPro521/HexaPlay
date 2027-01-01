@@ -38,12 +38,16 @@ pub struct Pick {
     pub pads: bool,
     pub things: bool,
     pub crash: bool,
+    /// Who crashes is out.
+    pub once: bool,
+    /// Crashed cars slide and do not turn over.
+    pub slide: bool,
     pub rain: bool,
     pub back: bool,
 }
 impl Default for Pick {
     fn default() -> Pick {
-        Pick { track: 0, laps: 3, drift: true, pads: true, things: false, crash: true, rain: false, back: false }
+        Pick { track: 0, laps: 3, drift: true, pads: true, things: false, crash: true, once: false, slide: false, rain: false, back: false }
     }
 }
 /// A track as a line, one high and wide at most, with its middle at zero, and how long it is.
@@ -120,9 +124,9 @@ pub struct Drift {
 
 pub fn make(pick: Pick, own: Option<&Pack>, people: usize, robots: Option<usize>, level: Level, seed: u64) -> Box<dyn Table> {
     let track = pick.track.min(LEVELS.len() - 1);
-    let hard = match level { Level::Easy => 0, Level::Normal => 1, Level::Hard => 2, Level::Mixed => 3 };
+    let hard = match level { Level::Easy => 0, Level::Normal => 1, Level::Hard => 2, Level::Mixed => 3, Level::Extreme => 4 };
     let bots = robots.unwrap_or(W::robots(people)).max((people < 2) as usize).min(MOST - people.min(MOST));
-    let setup = Setup { hard, laps: pick.laps, people, bots, drift: pick.drift, things: pick.things, pads: pick.pads, crash: pick.crash, rain: pick.rain, back: pick.back, seed };
+    let setup = Setup { hard, laps: pick.laps, people, bots, drift: pick.drift, things: pick.things, pads: pick.pads, crash: pick.crash, once: pick.once, slide: pick.slide, rain: pick.rain, back: pick.back, seed };
     let race = Race::new(track, own.and_then(Pack::level).unwrap_or_else(|| LEVELS[track].clone()), setup);
     let yaw = race.cars[0].yaw;
     let look = Look { view: None, yaw, was_yaw: yaw, wide: 0.0, shake: 0.0, word: None, skids: vec![], sliding: None, puffs: vec![], bits: vec![], screech: 0.0, ear: Ear::default(), rng: Rng::new(5), last: 0.0, since: -9.0, pace: (0.0, 0) };
@@ -167,11 +171,11 @@ impl Look {
         let Look { rng, skids, puffs, bits, .. } = self;
         let mut n = || rng.below(1000) as f32 / 1000.0;
         // Smoke and lines from the back wheels, of all cars nearby.
-        for (i, c) in r.cars.iter().enumerate().filter(|(i, _)| near(*i) < 70.0) {
+        for (i, c) in r.cars.iter().enumerate().filter(|(i, c)| !c.gone() && near(*i) < 70.0) {
             let (f, q) = (c.front(), right(c.front()));
             let wheels = [-0.84f32, 0.84].map(|s| [c.at[0] - f[0] * 1.34 + q[0] * s, c.at[1] - f[1] * 1.34 + q[1] * s]);
             let road = c.side.abs() < l.half + 0.8 && c.up < 0.1;
-            let slides = c.drift != 0.0;
+            let slides = c.drift != 0.0 || c.slides();
             if i == me {
                 match self.sliding {
                     Some(old) if slides && road => {
@@ -212,7 +216,7 @@ impl Look {
             }
         }
         self.screech -= STEP;
-        if c.drift != 0.0 && c.up < 0.1 && self.screech <= 0.0 {
+        if (c.drift != 0.0 || c.slides()) && c.up < 0.1 && self.screech <= 0.0 {
             self.screech = 0.24;
             self.ear.play(Sfx::Skid, 0.5, 0.95 + self.rng.below(100) as f32 / 1000.0);
         }
@@ -266,6 +270,10 @@ impl Look {
             Event::Takedown(_) => {
                 (word, shake) = (Some("Takedown!".into()), 0.35);
                 (Sfx::Punch, 1.0, 0.8)
+            }
+            Event::Out(_) => {
+                word = Some("You are out!".into());
+                (Sfx::Out, 0.9, 0.7)
             }
             Event::Knock(k) => {
                 let light = k == rules::Kind::Cone;
@@ -340,8 +348,9 @@ impl Table for Drift {
         let resp = ui.interact(area, ui.scope_id().with("drift"), Sense::CLICK | Sense::DRAG);
         resp.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Drift race"));
         let over = self.over();
-        // Whoever watches sees the first of the players, but not another one all the time.
-        let me = cx.seat.unwrap_or_else(|| if cx.now - self.look.since > 5.0 { self.race.order().into_iter().filter(|i| self.race.cars[*i].end.is_none()).min_by_key(|i| self.race.cars[*i].bot).unwrap_or(0) } else { self.race.me });
+        // Whoever watches, or is out, sees the first of the players, but not another one all the time.
+        let own = cx.seat.filter(|i| !self.race.cars[*i].gone());
+        let me = own.unwrap_or_else(|| if cx.now - self.look.since > 5.0 || self.race.cars[self.race.me].gone() { self.race.order().into_iter().filter(|i| self.race.cars[*i].end.is_none() && !self.race.cars[*i].gone()).min_by_key(|i| self.race.cars[*i].bot).unwrap_or(0) } else { self.race.me });
         if me != self.race.me || self.look.since < 0.0 {
             self.race.me = me;
             self.look.since = cx.now;
@@ -364,7 +373,7 @@ impl Table for Drift {
         let before = self.race.time < 0.0;
         let pads = Pads::new(area, ways, self.race.setup.drift, self.race.time < -3.0);
         let mut held = [false; 5];
-        if cx.seat.is_some() && !over {
+        if own.is_some() && !over {
             let h = &mut self.hands;
             let mut seen = h.fingers.clone();
             let d = ui.input(|i| {
@@ -475,7 +484,7 @@ impl Table for Drift {
         }
         // People have their names above them.
         let small = area.width().min(area.height()) < 460.0;
-        for i in (0..self.race.setup.people).filter(|i| *i != me && !over) {
+        for i in (0..self.race.setup.people).filter(|i| *i != me && !over && !self.race.cars[*i].gone()) {
             let c = &self.race.cars[i];
             let at = V(c.at[0], height(&self.race.map, c.at[0], c.at[1]) + c.up + 1.9, c.at[1]);
             if let Some((p, _)) = eye.see(at).filter(|(p, s)| *s > 5.0 && area.contains(*p)) {
@@ -500,6 +509,7 @@ impl Table for Drift {
     fn line(&self, _: &[String], seat: Option<usize>) -> String {
         let r = &self.race;
         match seat {
+            Some(i) if !r.over() && r.cars[i].out.is_some() => "You are out. The others are still driving".into(),
             Some(i) if r.over() || r.cars[i].end.is_some() => match r.rank(i) {
                 1 => "You win!".into(),
                 n if r.over() => format!("You are {}", place(n)),
@@ -544,7 +554,7 @@ impl Drift {
             let k = (b - 18.0) / box_.width().max(box_.height());
             let spot = |p: Pos2| mid + (p - box_.center()) * k;
             paint.add(Shape::closed_line(all.iter().map(|p| spot(*p)).collect(), Stroke::new(3.0, Color32::from_white_alpha(200))));
-            for (i, q) in race.cars.iter().enumerate().rev().filter(|(i, _)| *i != race.me).chain([(race.me, c)]) {
+            for (i, q) in race.cars.iter().enumerate().rev().filter(|(i, q)| *i != race.me && !q.gone()).chain([(race.me, c)]) {
                 let size = if i == race.me { 5.5 } else if i < race.setup.people { 4.5 } else { 3.0 };
                 paint.circle(spot(pos2(q.at[0], -q.at[1])), size, SEATS[i], Stroke::new(if size > 3.0 { 1.2 } else { 0.0 }, Color32::WHITE));
             }
@@ -564,7 +574,7 @@ impl Drift {
                 let rest = (t + rules::REST - race.time).max(0.0).ceil();
                 put(ui, r.center_top() + vec2(0.0, r.height() * 0.2), Align2::CENTER_CENTER, &format!("The race ends in {rest:.0}"), big * 0.8, GOLD);
             }
-            if cx.seat.is_none() {
+            if cx.seat != Some(race.me) {
                 put(ui, r.center_bottom() - vec2(0.0, 12.0), Align2::CENTER_BOTTOM, arena::name(cx.names, race.me), big, SEATS[race.me]);
             } else if touch && c.end.is_none() {
                 pads.draw(&paint, held, cx.p.accent, bold);
@@ -575,7 +585,7 @@ impl Drift {
             return None;
         }
         paint.rect_filled(r, 0.0, Color32::from_black_alpha(80));
-        let lines = race.order().into_iter().enumerate().map(|(n, i)| (n + 1, i, race.cars[i].end.map_or("still driving".into(), clock))).collect();
+        let lines = race.order().into_iter().enumerate().map(|(n, i)| (n + 1, i, race.cars[i].end.map_or(if race.cars[i].out.is_some() { "crashed out" } else if race.setup.once { "still on the road" } else { "still driving" }.into(), clock))).collect();
         arena::list(ui, r, cx, "", lines);
         None
     }
@@ -602,6 +612,9 @@ impl Drift {
         };
         let plain = |s: f32| eframe::egui::FontId::proportional(s);
         let mut all = vec![text(&race.map.name, bold(big), cx.p.text), text(if ways.gas { "Hold Gas to drive." } else { "The gas is always on." }, plain(big * 0.58), cx.p.text), text(how, plain(big * 0.58), cx.p.text)];
+        if race.setup.once {
+            all.push(text("One crash, and you are out. The last one on the road wins.", plain(big * 0.58), cx.p.accent));
+        }
         if cx.hands.tilt && !ways.tilt && cx.seat.is_some() && touch {
             all.push(text("Turning: no answer from this phone yet. Tap once. If nothing changes, this browser does not allow it; the Android app does.", plain(big * 0.52), cx.p.accent));
         }

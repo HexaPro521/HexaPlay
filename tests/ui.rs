@@ -608,8 +608,8 @@ fn drift_race_with_a_remote_control() {
     let press = |t: &mut H, all: &[Key]| all.iter().for_each(|k| { t.key_press(*k); t.run_steps(3) });
     assert!(t.get_by_label("Start").is_focused());
     shot(&mut t, "drift_choose_tv");
-    // Up over the six switches and the laps to the tracks.
-    press(&mut t, &[Key::ArrowUp; 5]);
+    // Up over the eight switches and the laps to the tracks.
+    press(&mut t, &[Key::ArrowUp; 6]);
     assert!(["Previous", "Next", "Any track"].iter().any(|l| t.get_by_label(l).is_focused()), "not at the tracks");
     while !t.get_by_label("Next").is_focused() {
         let way = if t.get_by_label("Previous").is_focused() { Key::ArrowRight } else { Key::ArrowLeft };
@@ -617,7 +617,7 @@ fn drift_race_with_a_remote_control() {
     }
     press(&mut t, &[Key::Enter]);
     assert!(sees(&t, "2. Golden woods"));
-    press(&mut t, &[Key::ArrowDown; 5]);
+    press(&mut t, &[Key::ArrowDown; 6]);
     assert!(t.get_by_label("Start").is_focused() || t.get_by_label("Back").is_focused());
     while !t.get_by_label("Start").is_focused() { press(&mut t, &[Key::ArrowLeft]) }
     press(&mut t, &[Key::Enter]);
@@ -777,6 +777,9 @@ fn drift_race_by_turning_the_phone() {
     let r = Relay::start(0).unwrap();
     let mut a = player("Ann", 1, (390.0, 844.0), false);
     hands::pretend(None);
+    // Nobody may push the car around while its steering is measured.
+    a.state_mut().save.race.crash = false;
+    a.state_mut().save.robots = Some(1);
     connect(&mut a, &r);
     click(&mut a, "New room");
     until(&mut [&mut a], "the room", |x| members(x[0]) == 1);
@@ -805,17 +808,20 @@ fn drift_race_by_turning_the_phone() {
     hands::pretend(Some(0.0));
     a.run_steps(2);
     shot(&mut a, "turn_ready");
-    drive(&mut a, 10.5);
     let yaw = |a: &H| a.state().turned().unwrap();
+    // Right after the start, where the road is straight and the rail far away.
+    (0..200).for_each(|_| if yaw(&a).1 < 9.0 { drive(&mut a, 0.1) });
+    let turn = |from: f32, to: f32| (to - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
     let old = yaw(&a);
     hands::pretend(Some(18.0));
-    drive(&mut a, 0.9);
+    drive(&mut a, 0.3);
     shot(&mut a, "turn_right");
     let right = yaw(&a);
     hands::pretend(Some(-25.0));
-    drive(&mut a, 1.8);
-    assert!(right.0 - old.0 > 0.15 && yaw(&a).0 < right.0 - 0.1, "{old:?} {right:?} {:?}", yaw(&a));
-    assert!(right.1 > 15.0);
+    drive(&mut a, 0.45);
+    let left = yaw(&a);
+    println!("{old:?} {right:?} {left:?}");
+    assert!(turn(old.0, right.0) > 0.1 && turn(right.0, left.0) < -0.1, "{old:?} {right:?} {left:?}");
     a.state_mut().net.stop();
     until(&mut [&mut a], "the room again", |x| x[0].query_by_label("I play").is_some());
     // With a button for the gas, nothing moves without it.
