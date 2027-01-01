@@ -16,7 +16,8 @@ It is one of the Hexa apps, which look and work alike. `README.md` says what it 
   a step and must never change it. `sound.rs` computes all sounds and tunes and plays them (cpal, or `web/bridge.js`); tests are silent.
 - `drift/`: the drift race from HexaGames, for several players. `rules.rs` and `tracks.rs` are changed copies of its `rules_race.rs` and
   `rules_tracks.rs`, `tools.rs`, `art.rs` and `view.rs` of its drawing; so a change there has to be made here too. Two steps of 1/60 s
-  for each beat. Its choices are `Pick`, which goes along in `Start`. Like in `arena/`, the rules use no sine of the system: `turned`,
+  for each beat. Its choices are `Pick`, which goes along in `Start`, as does an own map: `make.rs` makes it (`OwnMap`, kept in `Save::maps`) and
+  `Pack` is how it is sent, in whole numbers. A track number after those of `LEVELS` is an own map. Like in `arena/`, the rules use no sine of the system: `turned`,
   `angle` and `fade` stand in for it. It is not part of the parties. `assets/driftrace.rgb` is its picture in the list (252 x 150).
 - `party.rs`: the board that the other games share, and their looks. A new game of turns needs `Play` (rules), `Look` (size, cells,
   drawing), a line in `make`, `sign` and `games::ALL`, and its name in the `party_` tests. Keys, touch and TV then work by themselves.

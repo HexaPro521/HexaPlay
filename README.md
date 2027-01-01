@@ -27,6 +27,10 @@ The gas is always on, and a car gets faster each second until it turns. Before t
 | Phone | the two arrows on the screen | **Drift** | **Brake** |
 | TV | left and right on the remote | hold OK | down |
 
+**New map** opens the map builder: drag the points of the road, tap it for more points, ramps and boost strips, and choose the land, the
+hills, the width and the size, up to 2.4 km across. Everybody in the room gets the map when the race starts. It works with a
+remote control, too. The device that made a map keeps it.
+
 Who is faster can knock others aside, with a boost even off their wheels. Once the first player is through, the others have 40 seconds.
 
 **Party:** 5 or 10 of the 3D games by lot. Places give 10, 7, 5, 3, 2 or 1 points, and the most points win. With more

@@ -609,7 +609,7 @@ fn drift_race_with_a_remote_control() {
     assert!(t.get_by_label("Start").is_focused());
     shot(&mut t, "drift_choose_tv");
     // Up over the six switches and the laps to the tracks.
-    press(&mut t, &[Key::ArrowUp, Key::ArrowUp, Key::ArrowUp, Key::ArrowUp]);
+    press(&mut t, &[Key::ArrowUp; 5]);
     assert!(["Previous", "Next", "Any track"].iter().any(|l| t.get_by_label(l).is_focused()), "not at the tracks");
     while !t.get_by_label("Next").is_focused() {
         let way = if t.get_by_label("Previous").is_focused() { Key::ArrowRight } else { Key::ArrowLeft };
@@ -617,9 +617,154 @@ fn drift_race_with_a_remote_control() {
     }
     press(&mut t, &[Key::Enter]);
     assert!(sees(&t, "2. Golden woods"));
-    press(&mut t, &[Key::ArrowDown, Key::ArrowDown, Key::ArrowDown, Key::ArrowDown]);
+    press(&mut t, &[Key::ArrowDown; 5]);
     assert!(t.get_by_label("Start").is_focused() || t.get_by_label("Back").is_focused());
     while !t.get_by_label("Start").is_focused() { press(&mut t, &[Key::ArrowLeft]) }
     press(&mut t, &[Key::Enter]);
     until(&mut [&mut t], "the race", |x| sees(x[0], "Golden woods: 3 laps"));
+}
+
+/// A map is made on a phone, with a ramp, and both drive on it.
+#[test]
+fn a_map_of_their_own() {
+    use eframe::egui::{Event, Modifiers, PointerButton};
+    let r = Relay::start(0).unwrap();
+    let mut a = player("Ann", 1, (390.0, 844.0), false);
+    let mut b = player("Bob", 2, (1000.0, 700.0), false);
+    connect(&mut a, &r);
+    connect(&mut b, &r);
+    click(&mut a, "New room");
+    until(&mut [&mut a, &mut b], "the room", |x| members(x[0]) == 1);
+    let code = a.state().net.room.as_ref().unwrap().code.clone();
+    b.state_mut().net.join(&code, "Bob", true);
+    until(&mut [&mut a, &mut b], "two", |x| members(x[0]) == 2);
+    click(&mut a, "Drift race");
+    a.run_steps(6);
+    click(&mut a, "New map");
+    a.run_steps(6);
+    let press = |h: &mut H, at, pressed| h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+    let map = a.get_by_label("Map").rect();
+    assert!(map.width() > 300.0 && map.bottom() < 844.0, "{map:?}");
+    let at = |p: (f32, f32)| hexaplay::drift::make::spot(map, 28.0, p);
+    // A point is dragged, and it is one step back.
+    let (from, to) = (at((11.0, 1.0)), at((17.0, 2.0)));
+    a.hover_at(from);
+    a.step();
+    press(&mut a, from, true);
+    a.step();
+    for i in 1..8 {
+        a.hover_at(from + (to - from) * i as f32 / 7.0);
+        a.step();
+    }
+    press(&mut a, to, false);
+    a.run_steps(3);
+    let way = a.state().save.maps[0].way.clone();
+    assert!((way[4].0 - 17.0).abs() < 1.0 && way.len() == 7, "{way:?}");
+    shot(&mut a, "map_phone");
+    click(&mut a, "Undo");
+    assert!((a.state().save.maps[0].way[4].0 - 11.0).abs() < 0.1);
+    click(&mut a, "Ramps");
+    let tap = |h: &mut H, p| {
+        h.hover_at(p);
+        h.step();
+        press(h, p, true);
+        h.step();
+        press(h, p, false);
+        h.run_steps(3);
+    };
+    tap(&mut a, at((-10.0, 0.0)));
+    assert_eq!(a.state().save.maps[0].ramps.len(), 1);
+    for l in ["Meadow", "Autumn forest", "Size: Normal"] {
+        click(&mut a, l);
+    }
+    assert!(a.state().save.maps[0].size == 50.0 && a.state().save.maps[0].biome == 2);
+    // A road through itself cannot be driven.
+    click(&mut a, "Road");
+    let old = a.state().save.maps[0].way.clone();
+    a.state_mut().save.maps[0].way.swap(1, 4);
+    a.run_steps(4);
+    shot(&mut a, "map_bad");
+    click(&mut a, "Drive");
+    assert!(a.state().steps() == 0 && a.query_by_label("Map").is_some());
+    click(&mut a, "Tracks");
+    a.run_steps(6);
+    shot(&mut a, "map_bad_tracks");
+    click(&mut a, "Start");
+    assert!(sees(&a, "Drift race") && a.query_by_label("Change map").is_some());
+    a.state_mut().save.maps[0].way = old;
+    click(&mut a, "Change map");
+    a.run_steps(6);
+    shot(&mut a, "map_large");
+    click(&mut a, "Drive");
+    until(&mut [&mut a, &mut b], "the race", |x| x.iter().all(|h| sees(h, "My track 1: 3 laps")));
+    until(&mut [&mut a, &mut b], "some steps", |x| {
+        let same = x[0].state().steps() > 30 && x[0].state().steps() == x[1].state().steps();
+        assert!(!same || x[0].state().sum() == x[1].state().sum());
+        same
+    });
+    // The map is kept for the next time.
+    assert_eq!(a.state().save.maps.len(), 1);
+}
+/// The same with nothing but a remote control.
+#[test]
+fn a_map_with_a_remote_control() {
+    let r = Relay::start(0).unwrap();
+    let mut t = player("TV", 5, (960.0, 540.0), true);
+    connect(&mut t, &r);
+    click(&mut t, "New room");
+    until(&mut [&mut t], "the room", |x| members(x[0]) == 1);
+    t.state_mut().net.play(true);
+    until(&mut [&mut t], "playing", |x| x[0].state().net.room.as_ref().unwrap().me().is_some_and(|m| m.play));
+    click(&mut t, "Drift race");
+    t.run_steps(5);
+    let press = |t: &mut H, k: Key| {
+        t.key_press(k);
+        t.run_steps(3);
+    };
+    let to = |t: &mut H, keys: &[Key], label: &str| {
+        for k in keys.iter().cycle().take(40) {
+            if t.query_by_label(label).is_some_and(|n| n.is_focused()) {
+                return;
+            }
+            press(t, *k);
+        }
+        shot(t, "map_lost");
+        panic!("the arrows do not reach {label}");
+    };
+    to(&mut t, &[Key::ArrowUp, Key::ArrowLeft], "New map");
+    press(&mut t, Key::Enter);
+    t.run_steps(5);
+    assert!(t.get_by_label("Drive").is_focused());
+    shot(&mut t, "map_tv");
+    // The cross gets to a point, carries it, and sets it down.
+    to(&mut t, &[Key::ArrowRight], "Map");
+    let way = t.state().save.maps[0].way.clone();
+    (0..19).for_each(|_| press(&mut t, Key::ArrowRight));
+    press(&mut t, Key::ArrowUp);
+    press(&mut t, Key::Enter);
+    (0..6).for_each(|_| press(&mut t, Key::ArrowRight));
+    shot(&mut t, "map_tv_cross");
+    press(&mut t, Key::Enter);
+    (0..4).for_each(|_| press(&mut t, Key::ArrowUp));
+    shot(&mut t, "map_tv_cross");
+    let new = t.state().save.maps[0].way.clone();
+    assert!(new.len() == way.len() && new[4].0 > way[4].0 + 2.0 && (new[4].1 - way[4].1).abs() < 1.5, "{way:?} {new:?}");
+    // Back leaves the map, then the builder, and never the room.
+    press(&mut t, Key::Escape);
+    t.run_steps(3);
+    assert!(!t.get_by_label("Map").is_focused() && t.query_by_label("Leave the room").is_none());
+    to(&mut t, &[Key::ArrowDown, Key::ArrowLeft], "Name: My track 1");
+    press(&mut t, Key::Enter);
+    t.run_steps(3);
+    press(&mut t, Key::Enter);
+    shot(&mut t, "map_tv_name");
+    click(&mut t, "Done");
+    t.run_steps(3);
+    assert_eq!(t.state().save.maps[0].name, "My track 1A");
+    press(&mut t, Key::Escape);
+    t.run_steps(4);
+    assert!(t.query_by_label("Map").is_none() && t.get_by_label("Start").is_focused() && sees(&t, "25. My track 1A"));
+    shot(&mut t, "map_tv_tracks");
+    press(&mut t, Key::Enter);
+    until(&mut [&mut t], "the race", |x| sees(x[0], "My track 1A: 3 laps"));
 }

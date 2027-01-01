@@ -1089,6 +1089,22 @@ mod tests {
     use super::super::tracks::LEVELS;
     use super::*;
 
+    /// A whole race on an own map.
+    #[test]
+    fn a_race_on_an_own_map() {
+        let m = super::super::tracks::OwnMap { ramps: vec![0.1], boosts: vec![0.4], biome: 9, ..Default::default() };
+        let mut r = Race::new(0, m.level(), Setup { people: 1, bots: 31, laps: 1, things: true, ..Setup::default() });
+        while !r.over() && r.time < 300.0 {
+            let d = r.robot(0);
+            r.set(0, d);
+            r.step();
+        }
+        assert!(r.cars[0].end.is_some() && r.ramps.len() == 1 && r.pads.len() == 1);
+        for l in &LEVELS {
+            let m = super::super::tracks::OwnMap { way: l.way.to_vec(), half: l.half, ..Default::default() };
+            assert!(m.trouble(&Track::new(l)).1.is_none(), "{}", l.name);
+        }
+    }
     fn race(level: usize, s: Setup) -> Race {
         Race::new(level, LEVELS[level].clone(), s)
     }

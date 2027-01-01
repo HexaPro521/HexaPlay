@@ -1,5 +1,7 @@
 //! The tracks of the race, from HexaGames.
 
+use super::rules::{ROOM, Track};
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 
 /// The names of the biomes. The first six are those of the rolling rock.
@@ -60,3 +62,112 @@ pub static LEVELS: [Level; 24] = [
     level("Mars express", 9, 9.0, 15.0, 0.82, &[(49.2, -31.6), (44.6, -19.0), (44.4, 1.4), (43.9, 16.3), (48.2, 30.9), (46.2, 47.0), (29.5, 47.3), (32.5, 33.9), (14.9, 30.0), (-0.8, 32.2), (-3.8, 17.4), (-0.4, 1.3), (-19.1, 1.0), (-16.3, 13.9), (-15.4, 33.1), (-18.1, 45.7), (-30.7, 49.6), (-31.6, 30.9), (-33.5, 12.7), (-48.1, 16.6), (-49.2, -2.7), (-36.4, -0.7), (-34.8, -19.8), (-20.0, -16.8), (-19.9, -35.0), (-4.2, -35.9), (-1.2, -17.4), (15.7, -19.8), (17.6, -1.3), (17.6, 16.9), (33.1, 16.7), (32.1, -2.9), (27.8, -18.7), (29.3, -34.5), (29.3, -47.4), (44.5, -49.6)]),
     level("World tour", 7, 8.5, 12.0, 0.95, &[(-35.2, -51.7), (-19.1, -50.0), (-6.4, -47.6), (8.2, -51.6), (22.1, -48.0), (36.1, -48.6), (46.7, -49.3), (51.1, -33.6), (49.3, -20.6), (36.9, -23.5), (37.1, -34.2), (18.5, -34.6), (8.0, -37.8), (6.5, -21.5), (5.6, -7.5), (5.5, 6.9), (20.9, 6.2), (35.6, 6.2), (32.7, 20.2), (21.9, 21.7), (18.8, 36.7), (36.3, 36.8), (32.6, 47.6), (21.1, 50.0), (9.6, 51.7), (8.2, 33.5), (8.9, 23.0), (-5.3, 23.6), (-8.4, 7.8), (-21.0, 7.0), (-23.3, 23.8), (-20.2, 35.9), (-23.1, 48.0), (-36.2, 49.2), (-33.3, 33.8), (-37.9, 19.9), (-32.7, 4.6), (-51.1, 6.1), (-49.8, -5.4), (-36.3, -5.2), (-23.0, -5.2), (-6.8, -9.5), (-7.8, -20.9), (-9.4, -35.8), (-20.0, -33.8), (-18.6, -22.5), (-34.7, -20.0), (-37.5, -32.7), (-49.7, -35.7), (-46.7, -46.4)]),
 ];
+
+/// How well the tyres hold in each of them.
+const GRIP: [f32; 12] = [1.0, 1.0, 0.92, 0.66, 1.0, 0.95, 1.0, 0.95, 1.0, 0.82, 0.85, 0.92];
+/// A track that the player has made.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OwnMap {
+    /// No other map has this number.
+    pub id: u32,
+    pub name: String,
+    pub biome: usize,
+    pub half: f32,
+    pub hills: f32,
+    /// So far from the middle a point can be, in tens of metres.
+    pub size: f32,
+    pub way: Vec<(f32, f32)>,
+    pub ramps: Vec<f32>,
+    pub boosts: Vec<f32>,
+}
+impl Default for OwnMap {
+    fn default() -> OwnMap {
+        let way = vec![(-10.0, -6.0), (-10.0, 6.0), (-3.0, 13.0), (7.0, 11.0), (11.0, 1.0), (5.0, -10.0), (-5.0, -13.0)];
+        OwnMap { id: 0, name: "My track".into(), biome: 0, half: 7.0, hills: 6.0, size: EDGE, way, ramps: vec![], boosts: vec![] }
+    }
+}
+/// The size of a map at first, and all that there are.
+pub const EDGE: f32 = 28.0;
+pub const SIZES: [(&str, f32); 5] = [("Small", 16.0), ("Normal", EDGE), ("Large", 50.0), ("Huge", 80.0), ("Giant", 120.0)];
+pub const POINTS: std::ops::RangeInclusive<usize> = 4..=80;
+impl OwnMap {
+    /// Whether all in it makes sense, for maps from a file.
+    pub fn whole(&self) -> bool {
+        POINTS.contains(&self.way.len())
+            && self.way.iter().all(|(x, z)| x.abs() <= self.size + 0.01 && z.abs() <= self.size + 0.01)
+            && (SIZES[0].1..=SIZES[SIZES.len() - 1].1).contains(&self.size)
+            && self.biome < BIOMES.len()
+            && (5.0..=10.0).contains(&self.half)
+            && (0.0..=16.0).contains(&self.hills)
+            && [&self.ramps, &self.boosts].iter().all(|v| v.len() <= 30 && v.iter().all(|r| (0.0..1.0).contains(r)))
+            && self.name.chars().count() <= 40
+    }
+    /// The whole road becomes as much longer or shorter as the map.
+    pub fn resize(&mut self, size: f32) {
+        let k = size / self.size;
+        self.way.iter_mut().for_each(|w| *w = (w.0 * k, w.1 * k));
+        self.size = size;
+    }
+    pub fn level(&self) -> Level {
+        Level { name: self.name.clone().into(), biome: self.biome, half: self.half, hills: self.hills, grip: GRIP[self.biome], way: self.way.clone().into(), ramps: Some(self.ramps.clone()), pads: Some(self.boosts.clone()) }
+    }
+    /// The points of the road that are too sharp or too close to another part, and what is wrong in words.
+    pub fn trouble(&self, t: &Track) -> (Vec<usize>, Option<&'static str>) {
+        let n = t.at.len();
+        let sharp: Vec<usize> = (0..n).filter(|i| t.bend[*i].abs() * (self.half + ROOM - 0.5) > 1.0).collect();
+        let room = ((self.half + ROOM) * 2.0 + 1.0).powi(2);
+        let apart = (room.sqrt() * 1.7 / t.gap) as usize;
+        // On a long road, not every metre is compared with every other one.
+        let jump = (n / 700).max(1);
+        let close: Vec<usize> = (0..n)
+            .step_by(jump)
+            .filter(|i| {
+                (apart..n.saturating_sub(apart)).step_by(2.max(jump)).any(|k| {
+                    let (a, b) = (t.at[*i], t.at[(i + k) % n]);
+                    (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) < room
+                })
+            })
+            .collect();
+        let said = if !close.is_empty() {
+            Some("The road comes too close to itself. Move the red parts away from each other.")
+        } else if !sharp.is_empty() {
+            Some("A curve is too sharp. Make the red part wider.")
+        // Not "shorter than": without any length it is no number at all.
+        } else if !(t.long() >= 300.0) {
+            Some("The track is too short. Move the points apart.")
+        } else {
+            None
+        };
+        ([close, sharp].concat(), said)
+    }
+}
+
+/// An own map as the leader sends it: whole numbers, so that it is short, and the same for everybody to the last digit.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pack {
+    pub n: String,
+    pub b: usize,
+    /// Half of the width, the hills and the size, in hundredths.
+    pub h: [i32; 3],
+    pub w: Vec<i32>,
+    pub r: Vec<i32>,
+    pub o: Vec<i32>,
+}
+impl Pack {
+    pub fn of(m: &OwnMap) -> Pack {
+        let whole = |v: f32| (v * 100.0).round() as i32;
+        let part = |v: &[f32]| v.iter().map(|r| ((r * 10_000.0).round() as i32).clamp(0, 9999)).collect();
+        Pack { n: m.name.chars().take(16).collect(), b: m.biome, h: [m.half, m.hills, m.size].map(whole), w: m.way.iter().flat_map(|w| [whole(w.0), whole(w.1)]).collect(), r: part(&m.ramps), o: part(&m.boosts) }
+    }
+    pub fn map(&self, id: u32) -> OwnMap {
+        let v = |x: i32| x as f32 / 100.0;
+        let part = |p: &[i32]| p.iter().map(|r| *r as f32 / 10_000.0).collect();
+        OwnMap { id, name: self.n.clone(), biome: self.b, half: v(self.h[0]), hills: v(self.h[1]), size: v(self.h[2]), way: self.w.chunks_exact(2).map(|w| (v(w[0]), v(w[1]))).collect(), ramps: part(&self.r), boosts: part(&self.o) }
+    }
+    /// The track, if one can drive on it. Others may send anything.
+    pub fn level(&self) -> Option<Level> {
+        let m = self.map(0);
+        (m.whole() && m.trouble(&Track::new(&m.level())).1.is_none()).then(|| m.level())
+    }
+}

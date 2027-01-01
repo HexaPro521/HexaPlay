@@ -119,7 +119,7 @@ pub fn make(id: &str, n: usize, robots: Option<usize>, level: Level, seed: u64) 
         "mines" => Box::new(Hunt { field: Field::new(16, 12, 32), owner: vec![None; 16 * 12], points: vec![0; n], rng: Rng::new(seed), mark: false, at: None, ask: false, last: String::new() }),
         "sudoku" => Box::new(Together::new(n, seed)),
         "chess" => Box::new(Chess { all: vec![chess::Board::default()], moves: vec![], gave_up: None, pick: None, promote: None, moved: -9.0, at: None }),
-        crate::drift::ID => crate::drift::make(Default::default(), n, robots, level, seed),
+        crate::drift::ID => crate::drift::make(Default::default(), None, n, robots, level, seed),
         "four" => Box::new(Four { game: four::Four::default(), at: -9.0, key: None }),
         _ => return crate::arena::make(id, n, robots, level, seed).or_else(|| crate::party::make(id, n, seed)),
     })

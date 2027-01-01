@@ -2,7 +2,7 @@
 
 use crate::arena::world::Level;
 use crate::art::Art;
-use crate::drift;
+use crate::drift::{self, make::{Maker, Out}, tracks::{LEVELS, Level as Way, OwnMap, Pack}};
 use crate::games::{self, Cx, Info, Table, bold};
 use crate::net::{Net, News};
 use crate::rng::Rng;
@@ -28,6 +28,8 @@ pub struct Save {
     pub level: Level,
     /// The last drift race.
     pub race: drift::Pick,
+    /// The own maps for it.
+    pub maps: Vec<OwnMap>,
 }
 /// What this device is.
 #[derive(Clone, Debug, Default)]
@@ -57,10 +59,14 @@ struct Start {
     level: Level,
     #[serde(default)]
     race: Option<drift::Pick>,
+    #[serde(default)]
+    map: Option<Pack>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Field {
+    /// The name of the map in the map builder.
+    Map,
     Name,
     Server,
     Code,
@@ -90,7 +96,9 @@ pub struct App {
     counts: bool,
     /// The window for the drift race, with the track it shows.
     racing: bool,
-    way: Option<(usize, drift::Line)>,
+    way: Option<(usize, Way, drift::Line, Option<&'static str>)>,
+    /// The map builder.
+    maker: Option<Maker>,
     /// A picture of that race for the list.
     photo: egui::TextureHandle,
     /// The field that the letters on the screen write into, for remote controls.
@@ -115,6 +123,7 @@ impl App {
         ctx.set_fonts(hexa_ui::fonts());
         hexa_ui::install(ctx, &PLAY);
         let mut save: Save = saved.and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
+        save.maps.retain(OwnMap::whole);
         if save.name.trim().is_empty() {
             save.name = if device.tv { "TV".into() } else { format!("Player {}", 10 + rng.below(90)) };
         }
@@ -140,6 +149,7 @@ impl App {
             counts: false,
             racing: false,
             way: None,
+            maker: None,
             photo: ctx.load_texture("driftrace", egui::ColorImage::from_rgb([252, 150], include_bytes!("../assets/driftrace.rgb")), egui::TextureOptions::LINEAR),
             typing: None,
             search: Search { until: -1.0, ..Default::default() },
@@ -236,7 +246,7 @@ impl App {
                     let n = s.seats.len();
                     let Some(mut t) = games::make(&s.game, n, s.robots, s.level, s.seed) else { continue };
                     if let Some(p) = s.race.filter(|_| s.game == drift::ID) {
-                        t = drift::make(p, n, s.robots, s.level, s.seed);
+                        t = drift::make(p, s.map.as_ref(), n, s.robots, s.level, s.seed);
                     }
                     log.iter().for_each(|(who, v)| t.apply(s.seats.iter().position(|i| i == who), v, -9.0));
                     self.game = Some((s, t));
@@ -288,7 +298,7 @@ impl App {
         // The board games have no robots.
         let robots = self.save.robots.filter(|_| g.most == theme::MOST).map(|r| r.min(theme::MOST - who.len()));
         if who.len() >= g.least {
-            let s = Start { game: g.id.into(), seats: who.iter().map(|m| m.id).collect(), names: who.into_iter().map(|m| m.name).collect(), seed: self.rng.next() >> 12, robots, level: self.save.level, race: (g.id == drift::ID).then_some(self.save.race) };
+            let s = Start { game: g.id.into(), seats: who.iter().map(|m| m.id).collect(), names: who.into_iter().map(|m| m.name).collect(), seed: self.rng.next() >> 12, robots, level: self.save.level, race: (g.id == drift::ID).then_some(self.save.race), map: self.save.race.track.checked_sub(LEVELS.len()).filter(|_| g.id == drift::ID).and_then(|i| self.save.maps.get(i)).map(Pack::of) };
             self.net.start(json!(s));
         }
     }
@@ -372,8 +382,8 @@ impl App {
     }
     /// Which track, how many laps and what else, before a drift race.
     fn race(&mut self, ui: &mut Ui, p: &Palette) {
-        use drift::{rules::LAPS, tracks::LEVELS};
-        let n = LEVELS.len();
+        use drift::rules::LAPS;
+        let n = LEVELS.len() + self.save.maps.len();
         self.save.race.track = self.save.race.track.min(n - 1);
         let high = ui.ctx().content_rect().height();
         let m = Modal::new(Id::unique("race")).show(ui.ctx(), |ui| {
@@ -382,14 +392,19 @@ impl App {
             let mut go = None;
             let s = self.save.race;
             ui.label(RichText::new("Drift race").font(bold(20.0)));
-            let way = self.way.take().filter(|w| w.0 == s.track).unwrap_or_else(|| (s.track, drift::line(s.track)));
+            let way = self.way.take().filter(|w| w.0 == s.track).unwrap_or_else(|| {
+                let l = drift::way(s.track, &self.save.maps);
+                let bad = s.track.checked_sub(LEVELS.len()).and_then(|i| self.save.maps.get(i)).and_then(|m| m.trouble(&drift::rules::Track::new(&l)).1);
+                (s.track, l.clone(), drift::line(&l), bad)
+            });
             let size = if high < 600.0 { 84.0 } else { 150.0 };
             let (r, _) = ui.allocate_exact_size(vec2(316.0, size), Sense::hover());
-            ui.painter().rect_filled(r, 10.0, drift::ground(s.track).lerp_to_gamma(Color32::BLACK, 0.35));
-            let line = way.1.0.iter().map(|q| r.center() + *q * (size - 22.0)).collect();
+            ui.painter().rect_filled(r, 10.0, drift::color_of(way.1.biome).lerp_to_gamma(Color32::BLACK, 0.35));
+            let line = way.2.0.iter().map(|q| r.center() + *q * (size - 22.0)).collect();
             ui.painter().add(egui::Shape::closed_line(line, Stroke::new(4.0, Color32::WHITE)));
-            ui.label(RichText::new(format!("{}. {}", s.track + 1, LEVELS[s.track].name)).font(bold(17.0)).color(p.accent));
-            ui.label(RichText::new(drift::about(s.track, way.1.1)).color(p.dim));
+            ui.label(RichText::new(format!("{}. {}", s.track + 1, way.1.name)).font(bold(17.0)).color(p.accent));
+            let fine = way.3.is_none();
+            ui.label(RichText::new(way.3.map_or_else(|| drift::about(&way.1, way.2.1), |t| t.into())).color(if fine { p.dim } else { p.error }));
             self.way = Some(way);
             let s = &mut self.save.race;
             ui.horizontal(|ui| {
@@ -400,7 +415,7 @@ impl App {
                     s.track = (s.track + 1) % n;
                 }
                 if ui.add_sized([100.0, 40.0], Button::new("Any track")).clicked() {
-                    s.track = (s.track + 1 + self.rng.below(n - 1)) % n;
+                    s.track = (s.track + 1 + self.rng.below(LEVELS.len() - 1)) % LEVELS.len();
                 }
             });
             ui.horizontal(|ui| {
@@ -426,9 +441,22 @@ impl App {
                 }
             });
             ui.horizontal(|ui| {
-                let r = hexa_ui::primary_sized(ui, &PLAY, "Start", vec2(208.0, 42.0));
+                let maps = &mut self.save.maps;
+                if ui.add_enabled_ui(maps.len() < 50, |ui| ui.add_sized([154.0, 36.0], Button::new("New map"))).inner.clicked() {
+                    let id = maps.iter().map(|m| m.id).max().unwrap_or(0) + 1;
+                    maps.push(OwnMap { id, name: format!("My track {id}"), ..OwnMap::default() });
+                    self.save.race.track = n;
+                    self.maker = Some(Maker::new(id));
+                }
+                let own = self.save.race.track.checked_sub(LEVELS.len()).and_then(|i| self.save.maps.get(i)).map(|m| m.id);
+                if ui.add_enabled_ui(own.is_some(), |ui| ui.add_sized([154.0, 36.0], Button::new("Change map"))).inner.clicked() && let Some(id) = own {
+                    self.maker = Some(Maker::new(id));
+                }
+            });
+            ui.horizontal(|ui| {
+                let r = ui.add_enabled_ui(fine, |ui| hexa_ui::primary_sized(ui, &PLAY, "Start", vec2(208.0, 42.0))).inner;
                 self.first(&r);
-                if r.clicked() {
+                if r.clicked() && fine {
                     go = Some(true);
                 }
                 if ui.add_sized([100.0, 42.0], Button::new("Back")).clicked() {
@@ -437,7 +465,10 @@ impl App {
             });
             go
         });
-        let go = if m.should_close() { Some(false) } else { m.inner };
+        let go = if m.should_close() || self.maker.is_some() { Some(false) } else { m.inner };
+        if self.maker.is_some() {
+            self.way = None;
+        }
         if let Some(go) = go {
             self.racing = false;
             self.store();
@@ -445,6 +476,36 @@ impl App {
             if go && let Some(g) = games::info(drift::ID) {
                 self.begin(g);
             }
+        }
+    }
+    /// The map builder, in place of the room.
+    fn making(&mut self, ui: &mut Ui, p: &Palette) {
+        let Some(mut maker) = self.maker.take() else { return };
+        let mut maps = std::mem::take(&mut self.save.maps);
+        let out = maker.show(ui, p, &mut maps, self.device.tv, &|r| self.first(r));
+        self.save.maps = maps;
+        let left = std::mem::take(&mut maker.esc);
+        match out {
+            Out::Drive | Out::Leave => {}
+            _ if left => {}
+            Out::Name => {
+                (self.typing, self.maker) = (Some(Field::Map), Some(maker));
+                return;
+            }
+            Out::Stay => {
+                self.maker = Some(maker);
+                return;
+            }
+        }
+        let all = LEVELS.len() + self.save.maps.len();
+        self.save.race.track = self.save.maps.iter().position(|m| m.id == maker.id).map_or(self.save.race.track.min(all - 1), |i| LEVELS.len() + i);
+        self.way = None;
+        self.store();
+        ui.memory_mut(|m| m.focused().into_iter().for_each(|f| m.surrender_focus(f)));
+        if out != Out::Drive {
+            self.racing = true;
+        } else if let Some(g) = games::info(drift::ID) {
+            self.begin(g);
         }
     }
     /// With a remote control, or once an arrow key is used, something has to be chosen first.
@@ -502,7 +563,15 @@ impl App {
         }
         let modal = ctx.memory(|m| m.top_modal_layer().is_some());
         if !modal && self.net.room.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-            self.menu = true;
+            match &mut self.maker {
+                Some(m) => m.esc = true,
+                None => self.menu = true,
+            }
+        }
+        // Who no longer leads the room, or plays, keeps the map for later.
+        if self.maker.is_some() && (self.game.is_some() || !self.net.room.as_ref().is_some_and(|r| r.leads())) {
+            self.maker = None;
+            self.store();
         }
         let back = self.net.room.is_some() || modal || self.typing.is_some();
         if back != self.can_back {
@@ -519,6 +588,8 @@ impl App {
         let frame = |x: i8, y: i8| Frame::new().inner_margin(Margin::symmetric(x + more, y + more)).fill(p.bg);
         if self.net.room.is_none() {
             egui::CentralPanel::default().frame(frame(16, 12)).show(ui, |ui| ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.home(ui, &p)));
+        } else if self.maker.is_some() {
+            egui::CentralPanel::default().frame(frame(16, 10)).show(ui, |ui| self.making(ui, &p));
         } else if self.game.is_none() {
             egui::CentralPanel::default().frame(frame(16, 12)).show(ui, |ui| ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.room(ui, &p)));
         } else {
@@ -538,7 +609,7 @@ impl App {
         if self.typing.is_some() {
             self.letters(ui, &p);
         }
-        self.reached = steer(&ctx, chosen);
+        self.reached = if self.maker.as_ref().is_some_and(|m| m.holds) { None } else { steer(&ctx, chosen) };
         // What was heard in the game, and a click for every button.
         let mut ear = std::mem::take(&mut self.ear);
         if ctx.output(|o| o.events.iter().any(|e| matches!(e, egui::output::OutputEvent::Clicked(_)))) {
@@ -561,6 +632,8 @@ impl App {
             Field::Name => &mut self.save.name,
             Field::Server => &mut self.save.server,
             Field::Code => &mut self.code,
+            // The map builder has its own.
+            Field::Map => return ui.label(""),
         };
         if tv {
             let r = ui.add_sized([width, 40.0], if t.is_empty() { Button::new(RichText::new("Press to type").weak()) } else { Button::new(t.as_str()) });
@@ -695,6 +768,7 @@ impl App {
     /// Letters to choose with the arrows of a remote control.
     fn letters(&mut self, ui: &mut Ui, p: &Palette) {
         let Some(f) = self.typing else { return };
+        let id = self.maker.as_ref().map(|m| m.id);
         let keys = if f == Field::Server { "1234567890.:-/abcdefghijklmnopqrstuvwxyz" } else if f == Field::Code { "ABCDEFGHIJKLMNOPQRSTUVWXYZ" } else { "ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789" };
         let mut done = false;
         let m = Modal::new(Id::unique("letters")).show(ui.ctx(), |ui| {
@@ -702,6 +776,10 @@ impl App {
                 Field::Name => &mut self.save.name,
                 Field::Server => &mut self.save.server,
                 Field::Code => &mut self.code,
+                Field::Map => match self.save.maps.iter_mut().find(|m| Some(m.id) == id) {
+                    Some(m) => &mut m.name,
+                    None => return done = true,
+                },
             };
             ui.label(RichText::new(if t.is_empty() { " " } else { t.as_str() }).font(bold(22.0)).color(p.accent));
             for (r, row) in keys.chars().collect::<Vec<_>>().chunks(10).enumerate() {
@@ -812,7 +890,7 @@ impl App {
                     if ui.add_sized([110.0, high], Button::new("By lot")).on_hover_text("One 3D game").clicked() {
                         let k = app.rng.below(games::all().len() - games::FLAT.len());
                         if games::all()[k].id == drift::ID {
-                            app.save.race.track = app.rng.below(drift::tracks::LEVELS.len());
+                            app.save.race.track = app.rng.below(LEVELS.len());
                         }
                         app.begin(&games::all()[k]);
                     }

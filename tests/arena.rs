@@ -39,7 +39,7 @@ fn drift_race_pictures() {
     let mut h = harness((640.0, 400.0));
     let rain = Pick { rain: true, things: true, laps: 1, ..Pick::default() };
     for (name, track, pick, robots, steps) in [("meadow", 0, rain, 30, 430), ("snow", 3, rain, 8, 480), ("night", 12, Pick::default(), 20, 500), ("giant", 23, Pick::default(), 6, 700), ("end", 10, rain, 9, 1900)] {
-        let mut t = drift::make(Pick { track, ..pick }, 2, Some(robots), Level::Mixed, 4);
+        let mut t = drift::make(Pick { track, ..pick }, None, 2, Some(robots), Level::Mixed, 4);
         t.apply(None, &json!({"away": 1}), 0.0);
         if name == "end" { t.apply(None, &json!({"away": 0}), 0.0) }
         (0..steps).for_each(|_| t.apply(None, &json!({"t": 1}), 0.0));

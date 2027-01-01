@@ -190,7 +190,7 @@ impl Hub {
                 r.members.iter_mut().filter(|m| m.id == id).for_each(|m| m.play = on);
                 self.tell(&code);
             }
-            "start" if r.leader == id && text.len() < 8 * STEP => {
+            "start" if r.leader == id && text.len() < 14 * STEP => {
                 r.round += 1;
                 r.log.clear();
                 r.start = Some(v["v"].clone());

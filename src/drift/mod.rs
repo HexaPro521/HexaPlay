@@ -2,6 +2,7 @@
 //! `view.rs`, `tools.rs` and `art.rs` draw it as one sorted list of triangles, without shaders.
 
 pub mod art;
+pub mod make;
 pub mod rules;
 pub mod tools;
 pub mod tracks;
@@ -18,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tools::{Rgb, V};
-use tracks::{BIOMES, LEVELS};
+use tracks::{BIOMES, LEVELS, Level as Way, OwnMap, Pack};
 use view::{Bit, Puff, SIGHT, Skid, View, height};
 
 pub const ID: &str = "driftrace";
@@ -29,6 +30,7 @@ const DT: f64 = 1.0 / 30.0;
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Pick {
+    /// The own maps come after those of the game.
     pub track: usize,
     pub laps: u32,
     pub drift: bool,
@@ -45,15 +47,22 @@ impl Default for Pick {
 }
 /// A track as a line, one high and wide at most, with its middle at zero, and how long it is.
 pub type Line = (Vec<Vec2>, f32);
-pub fn line(track: usize) -> Line {
-    let t = rules::Track::new(&LEVELS[track.min(LEVELS.len() - 1)]);
+/// A track of the game, or one of the own maps.
+pub fn way(track: usize, maps: &[OwnMap]) -> Way {
+    if track < LEVELS.len() { LEVELS[track].clone() } else { maps.get(track - LEVELS.len()).map_or_else(|| LEVELS[0].clone(), |m| m.level()) }
+}
+pub fn line(l: &Way) -> Line {
+    let t = rules::Track::new(l);
     let all: Vec<Pos2> = t.at.iter().step_by(4).map(|p| pos2(p[0], -p[1])).collect();
     let b = Rect::from_points(&all);
     (all.iter().map(|p| (*p - b.center()) / b.width().max(b.height())).collect(), t.long())
 }
 /// What kind of track it is, and how long.
-pub fn about(track: usize, long: f32) -> String {
-    format!("{}, {}", BIOMES[LEVELS[track.min(LEVELS.len() - 1)].biome], if long < 1000.0 { format!("{long:.0} m") } else { format!("{:.1} km", long / 1000.0) })
+pub fn about(l: &Way, long: f32) -> String {
+    format!("{}, {}", BIOMES[l.biome], length(long))
+}
+pub fn length(m: f32) -> String {
+    if m < 1000.0 { format!("{m:.0} m") } else { format!("{:.1} km", m / 1000.0) }
 }
 pub fn clock(t: f32) -> String {
     let t = (t.max(0.0) * 100.0) as u32;
@@ -108,12 +117,12 @@ pub struct Drift {
     look: Look,
 }
 
-pub fn make(pick: Pick, people: usize, robots: Option<usize>, level: Level, seed: u64) -> Box<dyn Table> {
+pub fn make(pick: Pick, own: Option<&Pack>, people: usize, robots: Option<usize>, level: Level, seed: u64) -> Box<dyn Table> {
     let track = pick.track.min(LEVELS.len() - 1);
     let hard = match level { Level::Easy => 0, Level::Normal => 1, Level::Hard => 2, Level::Mixed => 3 };
     let bots = robots.unwrap_or(W::robots(people)).max((people < 2) as usize).min(MOST - people.min(MOST));
     let setup = Setup { hard, laps: pick.laps, people, bots, drift: pick.drift, things: pick.things, pads: pick.pads, crash: pick.crash, rain: pick.rain, back: pick.back, seed };
-    let race = Race::new(track, LEVELS[track].clone(), setup);
+    let race = Race::new(track, own.and_then(Pack::level).unwrap_or_else(|| LEVELS[track].clone()), setup);
     let yaw = race.cars[0].yaw;
     let look = Look { view: None, yaw, was_yaw: yaw, wide: 0.0, shake: 0.0, word: None, skids: vec![], sliding: None, puffs: vec![], bits: vec![], screech: 0.0, ear: Ear::default(), rng: Rng::new(5), last: 0.0, since: -9.0, pace: (0.0, 0) };
     Box::new(Drift { was: race.cars.clone(), race, at: -9.0, beat: None, hands: Hands { last: 1, ..Hands::default() }, look })
@@ -614,10 +623,9 @@ fn weather(paint: &Painter, r: Rect, snow: bool, time: f32, speed: f32) {
     }
 }
 /// For the map in the window where a track is chosen.
-pub fn ground(track: usize) -> Color32 {
-    let l = &LEVELS[track.min(LEVELS.len() - 1)];
-    let c: Rgb = tools::LOOKS[l.biome].own[1];
-    if l.biome == 5 { theme::LAVA } else { tools::color(c.map(|v| (v * if l.biome == 8 { 2.2 } else { 1.0 }).min(1.0)), 1.0) }
+pub fn color_of(biome: usize) -> Color32 {
+    let c: Rgb = tools::LOOKS[biome].own[1];
+    if biome == 5 { theme::LAVA } else { tools::color(c.map(|v| (v * if biome == 8 { 2.2 } else { 1.0 }).min(1.0)), 1.0) }
 }
 
 #[cfg(test)]
@@ -661,11 +669,44 @@ mod tests {
             assert_eq!(code(&keys(k)), k);
         }
     }
+    /// An own map: what is sent is what is driven, and short enough for the relay even with many names.
+    #[test]
+    fn own_maps_for_everybody() {
+        let mut m = Pack::of(&OwnMap { ramps: vec![0.13337], boosts: vec![0.4], hills: 3.3333, biome: 7, ..OwnMap::default() }).map(0);
+        let p = Pack::of(&m);
+        assert!(m.whole() && p.map(0) == m && p.level().is_some());
+        let sent: Pack = serde_json::from_str(&json!(p).to_string()).unwrap();
+        assert_eq!(sent, p);
+        let drive = |p: &Pack| {
+            let mut t = make(Pick { track: 99, laps: 1, ..Pick::default() }, Some(p), 1, Some(6), Level::Hard, 5);
+            t.apply(None, &json!({"away": 0}), 0.0);
+            (0..500).for_each(|_| t.apply(None, &json!({"t": 1}), 0.0));
+            (t.sum(), t.line(&[], None))
+        };
+        assert_eq!(drive(&sent), drive(&p));
+        assert!(drive(&p).1.starts_with("My track"));
+        // Every size and back again stays a good map.
+        for (_, size) in tracks::SIZES {
+            m.resize(size);
+            m = Pack::of(&m).map(0);
+            assert!(Pack::of(&m).level().is_some(), "{size}");
+        }
+        // Nonsense from a stranger is another track, not a crash.
+        for (k, v) in [("w", json!([1, 2, 3])), ("w", json!([])), ("b", json!(99)), ("h", json!([700, 600, 2_000_000_000])), ("r", json!([-5])), ("w", json!(vec![0; 40]))] {
+            let mut bad = json!(p);
+            bad[k] = v;
+            let bad: Pack = serde_json::from_value(bad).unwrap();
+            assert!(bad.level().is_none());
+            drop(make(Pick::default(), Some(&bad), 1, None, Level::Easy, 1));
+        }
+        let long = Pack::of(&OwnMap { size: 120.0, way: vec![(-119.99, -119.99); 80], ramps: vec![0.99; 30], boosts: vec![0.99; 30], ..m });
+        assert!(json!(long).to_string().len() < 2200);
+    }
     /// Steps and keys from players decide, and nothing else. Nonsense from a stranger changes nothing.
     #[test]
     fn the_same_everywhere() {
         let run = |now: f64| {
-            let mut t = make(Pick { track: 2, laps: 1, things: true, ..Pick::default() }, 3, Some(9), Level::Mixed, 77);
+            let mut t = make(Pick { track: 2, laps: 1, things: true, ..Pick::default() }, None, 3, Some(9), Level::Mixed, 77);
             for i in 0..1500i64 {
                 if i % 7 == 0 { t.apply(Some((i % 3) as usize), &json!(i * 5 % 12), now) }
                 if i == 700 { t.apply(None, &json!({"away": 1}), now) }
@@ -674,7 +715,7 @@ mod tests {
             t.sum()
         };
         assert_eq!(run(-9.0), run(3.0));
-        let mut t = make(Pick { track: 999, laps: 999, ..Pick::default() }, 2, None, Level::Easy, 1);
+        let mut t = make(Pick { track: 999, laps: 999, ..Pick::default() }, None, 2, None, Level::Easy, 1);
         let old = t.sum();
         for v in [json!(12), json!(-1), json!({"away": 9}), json!("x"), json!(null)] {
             t.apply(Some(0), &v, 1.0);
