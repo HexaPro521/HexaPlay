@@ -83,6 +83,8 @@ pub struct Cx<'a> {
     /// Steps for everybody, in order, and pictures that nobody needs to keep.
     pub act: Vec<Value>,
     pub say: Vec<Value>,
+    /// How this player likes to drive. A game may change it.
+    pub hands: crate::hands::Hands,
     /// What is to be heard.
     pub ear: crate::sound::Ear,
 }
@@ -94,6 +96,10 @@ pub trait Table {
     /// What is going on, in one line.
     fn line(&self, names: &[String], seat: Option<usize>) -> String;
     fn over(&self) -> bool;
+    /// Where the own car points to and how fast it is, for tests.
+    fn turned(&self) -> Option<(f32, f32)> {
+        None
+    }
     /// For tests: the same on every device.
     fn sum(&self) -> u64 {
         0

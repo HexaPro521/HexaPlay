@@ -768,3 +768,67 @@ fn a_map_with_a_remote_control() {
     press(&mut t, Key::Enter);
     until(&mut [&mut t], "the race", |x| sees(x[0], "My track 1A: 3 laps"));
 }
+
+/// Two ways to drive with a phone: turning it with two large buttons, or arrows, and with or without a button for the gas.
+#[test]
+fn drift_race_by_turning_the_phone() {
+    use eframe::egui::{Event, TouchDeviceId, TouchId, TouchPhase, pos2};
+    use hexaplay::hands;
+    let r = Relay::start(0).unwrap();
+    let mut a = player("Ann", 1, (390.0, 844.0), false);
+    hands::pretend(None);
+    connect(&mut a, &r);
+    click(&mut a, "New room");
+    until(&mut [&mut a], "the room", |x| members(x[0]) == 1);
+    let start = |a: &mut H| {
+        click(a, "Drift race");
+        a.run_steps(6);
+        click(a, "Start");
+        until(&mut [a], "the race", |x| sees(x[0], "Green ring: 3 laps"));
+        a.run_steps(4);
+    };
+    let drive = |a: &mut H, secs: f32| {
+        let t = Instant::now();
+        while t.elapsed().as_secs_f32() < secs {
+            std::thread::sleep(Duration::from_millis(12));
+            a.step();
+        }
+    };
+    let touch = |h: &mut H, phase, x: f32, y: f32| h.event(Event::Touch { device_id: TouchDeviceId(1), id: TouchId(1), phase, pos: pos2(x, y), force: None });
+    start(&mut a);
+    shot(&mut a, "turn_before");
+    click(&mut a, "Steer: arrows");
+    a.run_steps(2);
+    // No answer yet: the arrows stay.
+    shot(&mut a, "turn_no_answer");
+    assert!(a.state().save.hands.tilt && a.query_by_label("Steer: turn phone").is_some());
+    hands::pretend(Some(0.0));
+    a.run_steps(2);
+    shot(&mut a, "turn_ready");
+    drive(&mut a, 10.5);
+    let yaw = |a: &H| a.state().turned().unwrap();
+    let old = yaw(&a);
+    hands::pretend(Some(18.0));
+    drive(&mut a, 0.9);
+    shot(&mut a, "turn_right");
+    let right = yaw(&a);
+    hands::pretend(Some(-25.0));
+    drive(&mut a, 1.8);
+    assert!(right.0 - old.0 > 0.15 && yaw(&a).0 < right.0 - 0.1, "{old:?} {right:?} {:?}", yaw(&a));
+    assert!(right.1 > 15.0);
+    a.state_mut().net.stop();
+    until(&mut [&mut a], "the room again", |x| x[0].query_by_label("I play").is_some());
+    // With a button for the gas, nothing moves without it.
+    hands::pretend(Some(0.0));
+    start(&mut a);
+    click(&mut a, "Gas: automatic");
+    a.run_steps(2);
+    shot(&mut a, "turn_gas");
+    drive(&mut a, 10.3);
+    assert!(yaw(&a).1 < 1.0, "{:?}", yaw(&a));
+    touch(&mut a, TouchPhase::Start, 325.0, 785.0);
+    drive(&mut a, 1.5);
+    shot(&mut a, "turn_gas_held");
+    assert!(yaw(&a).1 > 8.0, "{:?}", yaw(&a));
+    touch(&mut a, TouchPhase::End, 325.0, 785.0);
+}

@@ -14,6 +14,7 @@ It is one of the Hexa apps, which look and work alike. `README.md` says what it 
   sends the stick and button. A new game shows up in the list by itself; change the counts in its tests and here.
 - `arena/feel.rs`: sparks, shaking, squashing, large words, and when which sound is played. It compares the world before and after
   a step and must never change it. `sound.rs` computes all sounds and tunes and plays them (cpal, or `web/bridge.js`); tests are silent.
+- `hands.rs`: how phones steer (arrows or turning, gas button), the same file as in HexaGames: change both. The sensor is in `web/bridge.js`.
 - `drift/`: the drift race from HexaGames, for several players. `rules.rs` and `tracks.rs` are changed copies of its `rules_race.rs` and
   `rules_tracks.rs`, `tools.rs`, `art.rs` and `view.rs` of its drawing; so a change there has to be made here too. Two steps of 1/60 s
   for each beat. Its choices are `Pick`, which goes along in `Start`, as does an own map: `make.rs` makes it (`OwnMap`, kept in `Save::maps`) and

@@ -24,8 +24,13 @@ The gas is always on, and a car gets faster each second until it turns. Before t
 | | Steer | Drift | Brake |
 |---|---|---|---|
 | Computer | left and right, or A and D | hold space in a curve, let go for a boost | down, or S |
-| Phone | the two arrows on the screen | **Drift** | **Brake** |
+| Phone, arrows | the two arrows on the screen | **Drift** | **Brake** |
+| Phone, turning | turn the phone like a steering wheel | **Drift** | **Brake** |
 | TV | left and right on the remote | hold OK | down |
+
+On a phone, two buttons under the card before the start (and two boxes in the menu) choose the way to steer, and whether the gas
+is always on or has its own button. Turning needs the Android app: browsers only give the sensor to pages with `https`, and the
+page from a server at home has none.
 
 **New map** opens the map builder: drag the points of the road, tap it for more points, ramps and boost strips, and choose the land, the
 hills, the width and the size, up to 2.4 km across. Everybody in the room gets the map when the race starts. It works with a

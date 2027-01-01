@@ -10,10 +10,11 @@ pub mod view;
 
 use crate::arena::{self, put, world::{Level, W}};
 use crate::games::{Cx, Table, bold};
+use crate::hands::{self, Pads};
 use crate::rng::Rng;
 use crate::sound::{Ear, Sfx};
 use crate::theme::{self, GOLD, MOST, SEATS, WHITE};
-use eframe::egui::{Align2, Color32, Event as In, Key, Painter, Pos2, Rect, Role, Sense, Shape, Stroke, TouchId, TouchPhase, Ui, Vec2, WidgetInfo, pos2, vec2};
+use eframe::egui::{Align2, Button, Color32, Event as In, Key, Painter, Pos2, Rect, Role, Sense, Shape, Stroke, TouchId, TouchPhase, Ui, Vec2, WidgetInfo, pos2, vec2};
 use rules::{CHARGE, Car, Drive, Event, MAKES, Race, STEP, Setup, angle, right};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -80,7 +81,7 @@ fn place(n: usize) -> String {
 }
 
 #[derive(Default)]
-struct Hands {
+struct Keys {
     fingers: BTreeMap<u64, Pos2>,
     touch: bool,
     last: i64,
@@ -113,7 +114,7 @@ pub struct Drift {
     was: Vec<Car>,
     at: f64,
     beat: Option<f64>,
-    hands: Hands,
+    hands: Keys,
     look: Look,
 }
 
@@ -125,16 +126,21 @@ pub fn make(pick: Pick, own: Option<&Pack>, people: usize, robots: Option<usize>
     let race = Race::new(track, own.and_then(Pack::level).unwrap_or_else(|| LEVELS[track].clone()), setup);
     let yaw = race.cars[0].yaw;
     let look = Look { view: None, yaw, was_yaw: yaw, wide: 0.0, shake: 0.0, word: None, skids: vec![], sliding: None, puffs: vec![], bits: vec![], screech: 0.0, ear: Ear::default(), rng: Rng::new(5), last: 0.0, since: -9.0, pace: (0.0, 0) };
-    Box::new(Drift { was: race.cars.clone(), race, at: -9.0, beat: None, hands: Hands { last: 1, ..Hands::default() }, look })
+    Box::new(Drift { was: race.cars.clone(), race, at: -9.0, beat: None, hands: Keys { last: IDLE, ..Keys::default() }, look })
 }
 
-/// Left, right, drift and brake in one number.
+/// So many steps the wheel has to each side, for who steers by turning the phone.
+const TURNS: i64 = 8;
+const WHEEL: i64 = TURNS * 2 + 1;
+/// Nothing is held, and the gas is on by itself.
+const IDLE: i64 = TURNS + 4 * WHEEL;
+/// The wheel, brake, drift and gas in one number.
 fn code(d: &Drive) -> i64 {
-    d.steer as i64 + 1 + 3 * d.brake as i64 + 6 * d.drift as i64
+    (d.steer * TURNS as f32).round() as i64 + TURNS + WHEEL * (d.brake as i64 + 2 * d.drift as i64 + 4 * d.gas as i64)
 }
 fn keys(k: i64) -> Drive {
-    let brake = k / 3 % 2 == 1;
-    Drive { gas: !brake, brake, steer: (k % 3 - 1) as f32, drift: k >= 6 }
+    let (wheel, held) = (k % WHEEL - TURNS, k / WHEEL);
+    Drive { gas: held & 4 > 0, brake: held & 1 > 0, steer: wheel as f32 / TURNS as f32, drift: held & 2 > 0 }
 }
 fn mix(a: f32, b: f32, k: f32) -> f32 {
     a + (b - a) * k
@@ -306,20 +312,6 @@ impl Look {
     }
 }
 
-/// The buttons on the screen: left, right, drift and brake.
-struct Pads([(Pos2, f32); 4]);
-impl Pads {
-    fn new(r: Rect) -> Pads {
-        let b = (r.width() * 0.095).clamp(30.0, 48.0);
-        let y = r.bottom() - b * 1.45;
-        Pads([(pos2(r.left() + b * 1.3, y), b), (pos2(r.left() + b * 3.6, y), b), (pos2(r.right() - b * 1.5, y), b * 1.2), (pos2(r.right() - b * 1.4, y - b * 2.5), b * 0.85)])
-    }
-    /// A finger beside a button counts too, as far as there is room.
-    fn held(&self, fingers: &BTreeMap<u64, Pos2>) -> [bool; 4] {
-        std::array::from_fn(|i| fingers.values().any(|f| (*f - self.0[i].0).length() < self.0[i].1 * 1.2))
-    }
-}
-
 impl Table for Drift {
     fn apply(&mut self, seat: Option<usize>, v: &Value, now: f64) {
         if let Some(n) = v["t"].as_u64() {
@@ -339,7 +331,7 @@ impl Table for Drift {
             self.at = now;
         } else if let Some(i) = v["away"].as_u64().map(|i| i as usize).filter(|i| *i < self.race.setup.people) {
             self.race.cars[i].bot = true;
-        } else if let (Some(i), Some(k)) = (seat.filter(|i| *i < self.race.setup.people), v.as_i64().filter(|k| (0..12).contains(k))) {
+        } else if let (Some(i), Some(k)) = (seat.filter(|i| *i < self.race.setup.people), v.as_i64().filter(|k| (0..8 * WHEEL).contains(k))) {
             self.race.set(i, keys(k));
         }
     }
@@ -362,8 +354,16 @@ impl Table for Drift {
             }
             ui.ctx().request_repaint();
         }
-        let pads = Pads::new(area);
-        let mut held = [false; 4];
+        // Without an answer from the sensor, the arrows are there.
+        let lean = if cx.hands.tilt && cx.seat.is_some() { hands::lean() } else { None };
+        let touch = self.hands.touch || area.width() < 520.0 && !cx.tv;
+        let mut ways = cx.hands;
+        ways.tilt = lean.is_some();
+        ways.gas &= touch;
+        // Before the start, they choose the car.
+        let before = self.race.time < 0.0;
+        let pads = Pads::new(area, ways, self.race.setup.drift, self.race.time < -3.0);
+        let mut held = [false; 5];
         if cx.seat.is_some() && !over {
             let h = &mut self.hands;
             let mut seen = h.fingers.clone();
@@ -393,22 +393,31 @@ impl Table for Drift {
                 held = pads.held(&seen);
                 let steer = (k(Key::ArrowRight, Key::D) || held[1]) as i32 - (k(Key::ArrowLeft, Key::A) || held[0]) as i32;
                 let brake = k(Key::ArrowDown, Key::S) || held[3];
-                Drive { gas: !brake, brake, steer: steer as f32, drift: k(Key::Space, Key::Enter) || held[2] }
+                let drift = k(Key::Space, Key::Enter) || held[2];
+                // One thumb cannot hold both the gas and the drift.
+                let gas = !brake && (!ways.gas || held[4] || drift || k(Key::ArrowUp, Key::W));
+                let steer = if let Some(l) = lean.filter(|_| steer == 0 && !before) { hands::wheel(l) } else { steer as f32 };
+                Drive { gas, brake, steer, drift }
             });
-            let k = code(&d);
+            let mut k = code(&d);
+            // A hand is never quite still.
+            let slight = lean.is_some() && k / WHEEL == h.last / WHEEL && k != h.last;
+            if slight && ((d.steer * TURNS as f32 - (h.last % WHEEL - TURNS) as f32).abs() < 0.7 || cx.now - h.sent < 0.07) {
+                k = h.last;
+            }
             // The relay takes 60 messages a second, and the leader gives 30 beats in that time.
             if k != h.last && cx.now - h.sent > 0.04 {
                 (h.last, h.sent) = (k, cx.now);
                 cx.act.push(json!(k));
             }
             // Back again after a break.
-            if self.race.cars[me].bot && k != code(&Drive::default()) && cx.now - h.sent > 0.5 {
+            if self.race.cars[me].bot && k != IDLE && cx.now - h.sent > 0.5 {
                 h.sent = cx.now;
                 cx.act.push(json!(k));
             }
-        } else if self.hands.last != 1 && !over {
-            self.hands.last = 1;
-            cx.act.push(json!(1));
+        } else if self.hands.last != IDLE && !over {
+            self.hands.last = IDLE;
+            cx.act.push(json!(IDLE));
         }
         if cx.leads && !over {
             let last = *self.beat.get_or_insert(cx.now - DT);
@@ -473,8 +482,20 @@ impl Table for Drift {
                 put(ui, p, Align2::CENTER_BOTTOM, arena::name(cx.names, i), if cx.tv { 18.0 } else if small { 11.0 } else { 14.0 }, SEATS[i]);
             }
         }
-        self.signs(ui, area, cx, &pads, held);
+        let card = self.signs(ui, area, cx, &pads, held, ways);
         self.race.cars = real;
+        if let Some(b) = card.filter(|_| cx.seat.is_some() && touch && !cx.tv && hands::offered(true)) {
+            let size = vec2((b.width() - 8.0) / 2.0, 42.0);
+            let at = b.left_bottom() + vec2(0.0, 8.0);
+            let steer = Button::new(if cx.hands.tilt { "Steer: turn phone" } else { "Steer: arrows" });
+            if ui.put(Rect::from_min_size(at, size), steer).clicked() {
+                cx.hands.tilt = !cx.hands.tilt;
+            }
+            let gas = Button::new(if cx.hands.gas { "Gas: button" } else { "Gas: automatic" });
+            if ui.put(Rect::from_min_size(at + vec2(size.x + 8.0, 0.0), size), gas).clicked() {
+                cx.hands.gas = !cx.hands.gas;
+            }
+        }
     }
     fn line(&self, _: &[String], seat: Option<usize>) -> String {
         let r = &self.race;
@@ -488,6 +509,9 @@ impl Table for Drift {
             _ => format!("{}: {} lap{}", r.map.name, r.setup.laps, if r.setup.laps == 1 { "" } else { "s" }),
         }
     }
+    fn turned(&self) -> Option<(f32, f32)> {
+        self.race.cars.first().map(|c| (c.yaw, c.speed()))
+    }
     fn over(&self) -> bool {
         self.race.over()
     }
@@ -498,7 +522,7 @@ impl Table for Drift {
 
 impl Drift {
     /// What is written over the picture.
-    fn signs(&self, ui: &Ui, r: Rect, cx: &Cx, pads: &Pads, held: [bool; 4]) {
+    fn signs(&self, ui: &Ui, r: Rect, cx: &Cx, pads: &Pads, held: [bool; 5], ways: hands::Hands) -> Option<Rect> {
         let race = &self.race;
         let c = &race.cars[race.me];
         let small = r.width() < 520.0;
@@ -543,32 +567,27 @@ impl Drift {
             if cx.seat.is_none() {
                 put(ui, r.center_bottom() - vec2(0.0, 12.0), Align2::CENTER_BOTTOM, arena::name(cx.names, race.me), big, SEATS[race.me]);
             } else if touch && c.end.is_none() {
-                for (i, (at, b)) in pads.0.iter().enumerate().filter(|(i, _)| *i != 2 || race.setup.drift) {
-                    paint.circle(*at, *b, if held[i] { cx.p.accent.gamma_multiply(0.55) } else { Color32::from_black_alpha(90) }, Stroke::new(1.5, Color32::from_white_alpha(120)));
-                    if i < 2 {
-                        let s = if i == 0 { -1.0 } else { 1.0 } * b * 0.4;
-                        paint.add(Shape::convex_polygon(vec![*at + vec2(s, 0.0), *at + vec2(-s * 0.7, -b * 0.42), *at + vec2(-s * 0.7, b * 0.42)], Color32::WHITE, Stroke::NONE));
-                    } else {
-                        put(ui, *at, Align2::CENTER_CENTER, ["Drift", "Brake"][i - 2], b * 0.42, WHITE);
-                    }
-                }
+                pads.draw(&paint, held, cx.p.accent, bold);
             }
             if race.time < -3.0 {
-                self.choose(ui, r, cx, touch, big);
+                return Some(self.choose(ui, r, cx, touch, big, ways));
             }
-            return;
+            return None;
         }
         paint.rect_filled(r, 0.0, Color32::from_black_alpha(80));
         let lines = race.order().into_iter().enumerate().map(|(n, i)| (n + 1, i, race.cars[i].end.map_or("still driving".into(), clock))).collect();
         arena::list(ui, r, cx, "", lines);
+        None
     }
     /// Before the start: how to drive, and which car.
-    fn choose(&self, ui: &Ui, r: Rect, cx: &Cx, touch: bool, big: f32) {
+    fn choose(&self, ui: &Ui, r: Rect, cx: &Cx, touch: bool, big: f32, ways: hands::Hands) -> Rect {
         let race = &self.race;
         let wide = (r.width() - 24.0).min(560.0);
         let m = &MAKES[race.cars[race.me].make];
         let drift = race.setup.drift;
         let how = match (touch, cx.tv) {
+            (true, _) if ways.tilt && drift => "Turn the phone like a steering wheel. Hold Drift in a curve, then let go for a boost.",
+            (true, _) if ways.tilt => "Turn the phone like a steering wheel.",
             (true, _) if drift => "Left and right steer. Hold Drift in a curve, then let go for a boost.",
             (true, _) => "Left and right steer.",
             (_, true) if drift => "Arrows steer, down brakes. Hold OK in a curve, then let go for a boost.",
@@ -582,7 +601,10 @@ impl Drift {
             p.layout_job(job)
         };
         let plain = |s: f32| eframe::egui::FontId::proportional(s);
-        let mut all = vec![text(&race.map.name, bold(big), cx.p.text), text("The gas is always on.", plain(big * 0.58), cx.p.text), text(how, plain(big * 0.58), cx.p.text)];
+        let mut all = vec![text(&race.map.name, bold(big), cx.p.text), text(if ways.gas { "Hold Gas to drive." } else { "The gas is always on." }, plain(big * 0.58), cx.p.text), text(how, plain(big * 0.58), cx.p.text)];
+        if cx.hands.tilt && !ways.tilt && cx.seat.is_some() && touch {
+            all.push(text("Turning: no answer from this phone yet. Tap once. If nothing changes, this browser does not allow it; the Android app does.", plain(big * 0.52), cx.p.accent));
+        }
         if cx.seat.is_some() {
             all.push(text(&format!("Your car: {}", m.name), bold(big * 0.8), cx.p.accent));
             all.push(text(m.about, plain(big * 0.58), cx.p.text));
@@ -598,6 +620,7 @@ impl Drift {
             p.galley(pos2(b.center().x, y), g, cx.p.text);
             y += s.y + 6.0;
         }
+        b
     }
 }
 
@@ -665,7 +688,7 @@ mod tests {
     }
     #[test]
     fn keys_as_numbers() {
-        for k in 0..12 {
+        for k in 0..8 * WHEEL {
             assert_eq!(code(&keys(k)), k);
         }
     }
@@ -708,7 +731,7 @@ mod tests {
         let run = |now: f64| {
             let mut t = make(Pick { track: 2, laps: 1, things: true, ..Pick::default() }, None, 3, Some(9), Level::Mixed, 77);
             for i in 0..1500i64 {
-                if i % 7 == 0 { t.apply(Some((i % 3) as usize), &json!(i * 5 % 12), now) }
+                if i % 7 == 0 { t.apply(Some((i % 3) as usize), &json!(i * 5 % (8 * WHEEL)), now) }
                 if i == 700 { t.apply(None, &json!({"away": 1}), now) }
                 t.apply(None, &json!({"t": 1}), now);
             }
@@ -717,7 +740,7 @@ mod tests {
         assert_eq!(run(-9.0), run(3.0));
         let mut t = make(Pick { track: 999, laps: 999, ..Pick::default() }, None, 2, None, Level::Easy, 1);
         let old = t.sum();
-        for v in [json!(12), json!(-1), json!({"away": 9}), json!("x"), json!(null)] {
+        for v in [json!(8 * WHEEL), json!(-1), json!({"away": 9}), json!("x"), json!(null)] {
             t.apply(Some(0), &v, 1.0);
             t.apply(Some(9), &json!(3), 1.0);
             t.apply(None, &json!(3), 1.0);

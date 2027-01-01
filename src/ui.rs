@@ -2,6 +2,7 @@
 
 use crate::arena::world::Level;
 use crate::art::Art;
+use crate::hands::{self, Hands};
 use crate::drift::{self, make::{Maker, Out}, tracks::{LEVELS, Level as Way, OwnMap, Pack}};
 use crate::games::{self, Cx, Info, Table, bold};
 use crate::net::{Net, News};
@@ -30,6 +31,7 @@ pub struct Save {
     pub race: drift::Pick,
     /// The own maps for it.
     pub maps: Vec<OwnMap>,
+    pub hands: Hands,
 }
 /// What this device is.
 #[derive(Clone, Debug, Default)]
@@ -278,6 +280,10 @@ impl App {
     /// How many steps this device has seen, for tests.
     pub fn steps(&self) -> usize {
         self.steps
+    }
+    /// The first car of a drift race, for tests.
+    pub fn turned(&self) -> Option<(f32, f32)> {
+        self.game.as_ref().and_then(|g| g.1.turned())
     }
     /// The state of the game, for tests.
     pub fn sum(&self) -> u64 {
@@ -551,6 +557,9 @@ impl App {
         }
         if self.net.room.is_none() {
             self.game = None;
+        }
+        if self.game.is_none() {
+            hands::want(false);
         }
         self.look(&ctx, now);
         if self.net.open || self.net.busy() || self.net.lost() {
@@ -1024,7 +1033,7 @@ impl App {
                 });
             });
         });
-        let (act, say, ear) = egui::CentralPanel::default()
+        let (act, say, ear, hands) = egui::CentralPanel::default()
             .frame(Frame::new().inner_margin(Margin::symmetric(12, 6)).fill(p.bg))
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
@@ -1056,12 +1065,17 @@ impl App {
                 }
                 ui.add_space(4.0);
                 let can = !self.menu && !self.net.lost();
-                let mut cx = Cx { p: *p, art: &self.art, view: self.view.as_mut(), now, moving, tv: self.device.tv, seat: seat.filter(|_| can), names: &start.names, here: &here, leads: room.leads() && self.net.open, act: vec![], say: vec![], ear: Default::default() };
+                let mut cx = Cx { p: *p, art: &self.art, view: self.view.as_mut(), now, moving, tv: self.device.tv, seat: seat.filter(|_| can), names: &start.names, here: &here, leads: room.leads() && self.net.open, act: vec![], say: vec![], hands: self.save.hands, ear: Default::default() };
                 table.show(ui, &mut cx);
-                (cx.act, cx.say, cx.ear)
+                (cx.act, cx.say, cx.ear, cx.hands)
             })
             .inner;
         self.ear = ear;
+        if hands != self.save.hands {
+            self.save.hands = hands;
+            self.store();
+        }
+        hands::want(hands.tilt && !over && seat.is_some() && start.game == drift::ID);
         // The board games: every move, and the end.
         if info.is_some_and(|i| i.most != theme::MOST) {
             if over && self.over_at == Some(now) {
@@ -1098,6 +1112,10 @@ impl App {
             if ui.add_sized(size, Button::new("Leave the room")).clicked() {
                 self.net.leave();
                 close = true;
+            }
+            if self.game.as_ref().is_some_and(|g| g.0.game == drift::ID) && !self.device.tv && hands::offered(ui.ctx().input(|i| i.has_touch_screen())) {
+                ui.checkbox(&mut self.save.hands.tilt, "Turn the phone to steer");
+                ui.checkbox(&mut self.save.hands.gas, "Gas button");
             }
             if self.device.sound {
                 self.sounds(ui);

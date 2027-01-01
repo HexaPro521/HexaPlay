@@ -19,7 +19,7 @@ impl eframe::App for Show {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let p = hexa_ui::Palette::new(&hexa_ui::PLAY, true);
         let names = ["Ann".to_string(), "Bob".to_string()];
-        let mut cx = Cx { p, art: &self.art, view: self.view.as_mut(), now: self.now, moving: true, tv: false, seat: Some(0), names: &names, here: &[true, true], leads: false, act: vec![], say: vec![], ear: Default::default() };
+        let mut cx = Cx { p, art: &self.art, view: self.view.as_mut(), now: self.now, moving: true, tv: false, seat: Some(0), names: &names, here: &[true, true], leads: false, act: vec![], say: vec![], hands: Default::default(), ear: Default::default() };
         self.table.show(ui, &mut cx);
         self.heard.extend(cx.ear.list.iter().map(|s| s.0));
         self.music += cx.ear.music.is_some() as usize;

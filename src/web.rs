@@ -6,6 +6,9 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen(module = "/web/bridge.js")]
 extern "C" {
     pub fn less_motion() -> bool;
+    pub fn tilt_want(on: bool);
+    pub fn tilt_lean() -> f64;
+    pub fn tilt_can() -> bool;
     fn get_setting(key: &str) -> Option<String>;
     fn set_setting(key: &str, value: &str);
     fn is_tv() -> bool;
