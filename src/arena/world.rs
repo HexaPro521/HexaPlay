@@ -23,11 +23,13 @@ pub enum Level {
     Normal,
     Hard,
     Extreme,
-    /// Some of each.
+    /// Also runs faster and thinks more quickly than anybody can.
+    Insane,
+    /// Some of each, but no insane ones.
     Mixed,
 }
 impl Level {
-    pub const ALL: [Level; 5] = [Level::Easy, Level::Normal, Level::Hard, Level::Extreme, Level::Mixed];
+    pub const ALL: [Level; 6] = [Level::Easy, Level::Normal, Level::Hard, Level::Extreme, Level::Insane, Level::Mixed];
     /// From 0 to 1, and a little more for the best; `x` from 0 to a half makes them differ.
     fn skill(self, x: f32, rng: &mut Rng) -> f32 {
         match self {
@@ -35,12 +37,15 @@ impl Level {
             Level::Normal => 0.35 + x,
             Level::Hard => 0.88 + x * 0.24,
             Level::Extreme => 1.06 + x * 0.16,
+            Level::Insane => 1.09 + x * 0.06,
             Level::Mixed => Level::ALL[rng.below(4)].skill(x, rng),
         }
     }
 }
 /// Below this, a robot is slow and hesitates.
 const CLUMSY: f32 = 0.25;
+/// Here it takes the right moment, and who runs faster comes too early. Insane robots stay at the normal speed.
+const CALM: [&str; 3] = ["road", "cannons", "bombers"];
 /// Games that need no button: there it hits whoever stands in front.
 const FISTS: [&str; 18] = ["bumpers", "colours", "meteors", "hotbomb", "tilt", "bull", "chairs", "ghosts", "lasers", "plates", "coins", "crown", "sheep", "eggs", "ducks", "road", "doors", "maze"];
 
@@ -83,6 +88,8 @@ pub struct Hero {
     pub score: i32,
     pub bot: bool,
     pub skill: f32,
+    /// An insane robot.
+    pub insane: bool,
     pub i: In,
     /// The button went down since the last step, or the stick to a side.
     pub tap: bool,
@@ -242,7 +249,7 @@ impl W {
         let h = (0..n)
             .map(|i| Hero {
                 p: O, v: O, face: v(0.0, 0.0, 1.0), home: O, on: true, out: None, fin: None, score: 0, bot: i >= people,
-                skill: { let x = rng.below(50) as f32 / 100.0; level.skill(x, &mut rng) }, i: In::default(), tap: false, flick: None, was: false, fist: 0, stun: 0,
+                skill: { let x = rng.below(50) as f32 / 100.0; level.skill(x, &mut rng) }, insane: level == Level::Insane && !CALM.contains(&mini.id), i: In::default(), tap: false, flick: None, was: false, fist: 0, stun: 0,
                 a: 0.0, b: 0.0, c: 0.0, k: 0, wait: 0, aim: O, tag: String::new(), far: 0.0,
             })
             .collect();
@@ -564,7 +571,7 @@ impl W {
                 continue;
             }
             let free = self.h[i].stun <= 0;
-            let wish = if free { self.h[i].i.d * self.speed } else { O };
+            let wish = if free { self.h[i].i.d * (self.speed * if self.h[i].bot && self.h[i].insane { 1.12 } else { 1.0 }) } else { O };
             let grip = if !free { self.grip * 0.25 } else if self.h[i].on { self.grip } else { self.grip * 0.45 };
             let mut h = std::mem::take(&mut self.h[i].v);
             h += (wish - h).flat() * grip;
@@ -692,7 +699,7 @@ impl W {
                 *j != i && d.flat().len() < self.r * 2.0 + 0.75 && d.y.abs() < 1.0 && d.flat().unit().dot(f) > 0.4
             }).collect();
             if self.h[i].bot && !front.is_empty() && self.h[i].fist < -20 {
-                let k = 0.07 * self.h[i].skill + if self.h[i].skill > 0.86 { 0.06 } else { 0.0 };
+                let k = 0.07 * self.h[i].skill + if self.h[i].skill > 0.86 { 0.06 } else { 0.0 } + if self.h[i].insane { 0.12 } else { 0.0 };
                 self.h[i].tap |= self.chance(k);
             }
             if !self.hit(i) || self.h[i].fist > 0 {
@@ -714,7 +721,7 @@ impl W {
         self.t += 1;
         for i in 0..self.n() {
             if self.h[i].bot && self.t > 0 && self.end.is_none() && self.playing(i) {
-                self.h[i].wait -= 1;
+                self.h[i].wait -= 1 + (self.h[i].insane && self.t % 2 == 0) as i32;
                 let (mut d, a) = (self.mini.bot)(self, i);
                 if self.h[i].skill < CLUMSY {
                     // Now and then it stands there and thinks.

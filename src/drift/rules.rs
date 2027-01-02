@@ -764,7 +764,7 @@ impl Race {
         }
         let track = Track::new(&map);
         let people = setup.people.min(MOST);
-        let setup = Setup { hard: setup.hard.min(4), once: setup.once && setup.crash, slide: setup.slide && setup.crash, laps: setup.laps.clamp(1, LAPS), people, bots: setup.bots.clamp((people == 0) as usize, MOST - people), ..setup };
+        let setup = Setup { hard: setup.hard.min(5), once: setup.once && setup.crash, slide: setup.slide && setup.crash, laps: setup.laps.clamp(1, LAPS), people, bots: setup.bots.clamp((people == 0) as usize, MOST - people), ..setup };
         let count = setup.bots + people;
         // Two side by side, or three when there are many.
         let wide = if count > 12 { 3 } else { 2 };
@@ -820,11 +820,12 @@ impl Race {
         all
     }
 
-    /// How good a robot is, from 0 to 3.
+    /// How good a robot is, from 0 to 4.
     fn grade(&self, i: usize) -> usize {
         match self.setup.hard {
             3 => i.saturating_sub(self.setup.people) % 4,
             4 => 3,
+            5 => 4,
             h => h,
         }
     }
@@ -858,12 +859,12 @@ impl Race {
         let to = minus([p[0] + r[0] * lane, p[1] + r[1] * lane], c.at);
         let off = wrap(angle(to) - c.yaw);
         // As fast as the curves ahead allow.
-        let best = self.grade(i) == 3;
+        let late = [1.12, 1.12, 1.12, 1.2, 1.27][self.grade(i)];
         let hold = 0.55 + 0.45 * l.grip;
         let most = (0..34)
             .map(|k| {
                 let b = t.bend[(c.next + k) % t.at.len()].abs().max(0.001);
-                let there = if best { 1.2 } else { 1.12 } * hold / b;
+                let there = late * hold / b;
                 (there * there + 2.0 * 17.0 * (k as f32 * t.gap - 4.0).max(0.0)).sqrt()
             })
             .fold(f32::MAX, f32::min);
@@ -992,8 +993,8 @@ impl Race {
             let gap = lead.map_or(0.0, |l| ((l - self.cars[i].done) / 120.0).clamp(-1.0, 1.0));
             let (n, grade) = (i.saturating_sub(self.setup.people), self.grade(i));
             // The best ones wait for nobody.
-            let gap = if grade == 3 { gap.max(0.0) } else { gap };
-            let best = if !self.cars[i].bot { 1.0 } else { [0.74, 0.86, 0.96, 1.06][grade] * (1.012 - 0.072 * n as f32 / (count - self.setup.people).saturating_sub(1).max(1) as f32) + gap * 0.05 };
+            let gap = if grade >= 3 { gap.max(0.0) } else { gap };
+            let best = if !self.cars[i].bot { 1.0 } else { [0.74, 0.86, 0.96, 1.06, 1.17][grade] * (1.012 - if grade == 4 { 0.04 } else { 0.072 } * n as f32 / (count - self.setup.people).saturating_sub(1).max(1) as f32) + gap * 0.05 };
             let c = &mut self.cars[i];
             let (drift, earned, air, was) = (c.drift, c.earned(), c.air, c.done);
             let hit = c.step(&d, l, &self.track, &self.ramps, best);

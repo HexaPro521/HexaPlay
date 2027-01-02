@@ -33,6 +33,7 @@ It is one of the Hexa apps, which look and work alike. `README.md` says what it 
   system differ between devices. Drawing may use anything.
 - The robots must be able to finish each game, but not always the same one first: `every_game_can_be_won` prints what they do.
 - A robot's `skill` goes from 0 to 1 (`Level` in `world.rs`), and more must always be better: `hard_ones_are_better` measures it.
+  Insane ones also run faster and decide sooner, apart from the games in `CALM`: `insane_ones_are_the_best`.
 - The games that need no button have the punch: `FISTS` in `world.rs`.
 - Up to 32 (`theme::MOST`) play in every 3D game, so nothing may count on six: place heroes with `ring`, `crowd` or `squeeze`,
   let more things come with `often` and `more`, and use `wide` if everybody has a lane. The tests play all games with 4, 12 and 32.

@@ -388,16 +388,17 @@ impl App {
                 self.save.robots = Some(to.clamp(0, (theme::MOST - people) as i32) as usize);
             }
             ui.label("How good the robots are");
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
-                ui.spacing_mut().button_padding.x = 2.0;
-                for l in Level::ALL {
-                    let b = ui.add_sized([56.0, 42.0], Button::selectable(self.save.level == l, format!("{l:?}")).frame_when_inactive(true));
-                    if b.clicked() {
-                        self.save.level = l;
+            for three in Level::ALL.chunks(3) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    for l in three {
+                        let b = ui.add_sized([96.0, 40.0], Button::selectable(self.save.level == *l, format!("{l:?}")).frame_when_inactive(true));
+                        if b.clicked() {
+                            self.save.level = *l;
+                        }
                     }
-                }
-            });
+                });
+            }
             let (people, robots) = self.count();
             ui.label(RichText::new(format!("The next 3D game: {people} + {robots} = {} of {}", people + robots, theme::MOST)).color(p.dim));
             let mut done = false;

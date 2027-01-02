@@ -124,7 +124,7 @@ pub struct Drift {
 
 pub fn make(pick: Pick, own: Option<&Pack>, people: usize, robots: Option<usize>, level: Level, seed: u64) -> Box<dyn Table> {
     let track = pick.track.min(LEVELS.len() - 1);
-    let hard = match level { Level::Easy => 0, Level::Normal => 1, Level::Hard => 2, Level::Mixed => 3, Level::Extreme => 4 };
+    let hard = match level { Level::Easy => 0, Level::Normal => 1, Level::Hard => 2, Level::Mixed => 3, Level::Extreme => 4, Level::Insane => 5 };
     let bots = robots.unwrap_or(W::robots(people)).max((people < 2) as usize).min(MOST - people.min(MOST));
     let setup = Setup { hard, laps: pick.laps, people, bots, drift: pick.drift, things: pick.things, pads: pick.pads, crash: pick.crash, once: pick.once, slide: pick.slide, rain: pick.rain, back: pick.back, seed };
     let race = Race::new(track, own.and_then(Pack::level).unwrap_or_else(|| LEVELS[track].clone()), setup);

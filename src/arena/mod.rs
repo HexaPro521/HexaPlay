@@ -862,6 +862,33 @@ mod tests {
         println!("level all {:.0}%", sum / n * 100.0);
         assert!(sum / n > 0.75 && bad.is_empty(), "{bad:?}");
     }
+    /// Two extreme ones against two insane ones.
+    #[test]
+    fn insane_ones_are_the_best() {
+        let (mut bad, mut sum, mut n) = (vec![], 0.0, 0.0);
+        for m in all().filter(|m| !matches!(m.id, "football" | "tug" | "plates")) {
+            let mut won = 0.0;
+            for seed in 0..72 {
+                let mut w = W::new(m, 0, 4, Level::Extreme, seed * 31 + 3);
+                for i in (0..4).filter(|i| (i + seed as usize) % 2 == 0) {
+                    (w.h[i].skill, w.h[i].insane) = (1.09 + i as f32 * 0.01, !matches!(m.id, "road" | "cannons" | "bombers"));
+                }
+                while !w.over_for_good() {
+                    w.step();
+                }
+                for i in 0..4 {
+                    for j in (0..4).filter(|j| (i + seed as usize) % 2 == 0 && (j + seed as usize) % 2 == 1) {
+                        won += match w.place(i).cmp(&w.place(j)) { std::cmp::Ordering::Less => 1.0, std::cmp::Ordering::Equal => 0.5, _ => 0.0 } / 288.0;
+                    }
+                }
+            }
+            println!("insane {:10} {:.0}%", m.id, won * 100.0);
+            (sum, n) = (sum + won, n + 1.0);
+            if won < 0.4 { bad.push(m.id) }
+        }
+        println!("insane all {:.0}%", sum / n * 100.0);
+        assert!(sum / n > 0.58 && bad.is_empty(), "{bad:?}");
+    }
     /// Also with only easy or only hard ones, every game comes to its end.
     #[test]
     fn all_levels_play() {
